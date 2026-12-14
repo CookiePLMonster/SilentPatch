@@ -292,7 +292,7 @@ namespace Common {
 					using namespace FakeVRAMPoll;
 
 					auto direct_draw_create = get_pattern("E8 ? ? ? ? 85 C0 7C 44");
-					auto vid_mem_variables = pattern("68 ? ? ? ? 68 ? ? ? ? AB").get_one();
+					auto vid_mem_variables = pattern("68 ? ? ? ? 68 ? ? ? ? AB AB AB 8B 84 24").get_one();
 
 					s_AvailableVidMem = *vid_mem_variables.get<uint32_t*>(1);
 					s_TotalVidMem = *vid_mem_variables.get<uint32_t*>(5 + 1);
