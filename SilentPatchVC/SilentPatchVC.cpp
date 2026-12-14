@@ -3323,6 +3323,25 @@ void InjectDelayedPatches_VC_Common(bool bHasDebugMenu, const wchar_t* wcModuleP
 	}
 	TXN_CATCH();
 
+	// Mipmapping support (based on ViceMips by DK22Pac)
+	// Contributed by CanerKaraca
+	if (GetPrivateProfileIntW(L"SilentPatch", L"EnableMipMaps", 0, wcModulePath) != 0) try
+	{
+		// Keep mipmap flags in _rwD3D8NativeTextureRead instead of masking them off (and dword ptr [esp+68h], 0FFFF6FFFh)
+		auto strip_mipmap_flags = get_pattern("8A 4C 24 ? 81 64 24 ? FF 6F FF FF 84 C9", 4);
+
+		// Bypass D3D8 texture pooling in CreateTexture and DestroyTexture so mipmapped textures don't get recycled
+		// into incompatible pool slots (which otherwise causes black/corrupted roads and textures)
+		auto create_tex_pool_check = get_pattern("8B 44 24 44 31 ED 3B 44 24 48 8B 5C 24 50 75", 14);
+		auto create_tex_direct = get_pattern("A1 ? ? ? ? 8B 30 FF 74 24 54 6A 01 53 6A 00 FF 74 24 5C");
+		auto destroy_tex_pool_check = get_pattern("80 3D ? ? ? ? 00 8B 5C 24 44 C6 04 24 01 0F 84", 15);
+
+		Nop(strip_mipmap_flags, 8);
+		InjectHook(create_tex_pool_check, create_tex_direct, HookType::Jump);
+		Patch(destroy_tex_pool_check, { 0x90, 0xE9 }); // je -> nop; jmp
+	}
+	TXN_CATCH();
+
 	FLAUtils::Init(moduleList);
 }
 
