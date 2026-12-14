@@ -2489,6 +2489,26 @@ namespace IceCreamVanEffectFix
 }
 
 
+// ============= Fix Tommy's idle animations failing to play when using Standard controls =============
+// ============= Contributed by CanerKaraca =============
+namespace IdleAnimationsFix
+{
+	static void (__thiscall* orgPlayerControl1stPersonRunAround)(void* ped, void* padUsed);
+	static void (__thiscall* PlayIdleAnimations)(void* ped, void* padUsed);
+
+	static void __fastcall PlayerControl1stPersonRunAround_Hook(void* ped, void*, void* padUsed)
+	{
+		orgPlayerControl1stPersonRunAround(ped, padUsed);
+
+		// Mirror CPlayerPed::PlayerControlZelda, which skips PlayIdleAnimations on PED_ANSWER_MOBILE (36 / 0x24)
+		if (*reinterpret_cast<const uint32_t*>(reinterpret_cast<const uint8_t*>(ped) + 0x244) != 36)
+		{
+			PlayIdleAnimations(ped, padUsed);
+		}
+	}
+}
+
+
 void InjectDelayedPatches_VC_Common(bool bHasDebugMenu, const wchar_t* wcModulePath, const ModuleList& moduleList)
 {
 	using namespace Memory;
@@ -4720,6 +4740,21 @@ void Patch_VC_Common()
 
 		InterceptCall(get_effect_for_ice_cream_van, orgGetEffectForIceCreamVan, GetEffectForIceCreamVan_CheckForGuard);
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
+	}
+	TXN_CATCH();
+
+
+	// Fixed Tommy's idle animations not playing when using Standard controls
+	// Contributed by CanerKaraca
+	try
+	{
+		using namespace IdleAnimationsFix;
+
+		auto pc1stPersonCall = get_pattern("85 DB 74 ? 89 E9 53 E8 ? ? ? ? EB ? 83 BD 44 02 00 00 11", 7);
+		auto playIdleAnimsCall = get_pattern("E8 ? ? ? ? 89 E9 56 E8 ? ? ? ? 83 C4 28 5D 5E 5B C2 04 00", 8);
+
+		ReadCall(playIdleAnimsCall, PlayIdleAnimations);
+		InterceptCall(pc1stPersonCall, orgPlayerControl1stPersonRunAround, PlayerControl1stPersonRunAround_Hook);
 	}
 	TXN_CATCH();
 }
