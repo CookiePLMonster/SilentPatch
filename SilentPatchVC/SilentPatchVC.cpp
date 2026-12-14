@@ -2489,6 +2489,22 @@ namespace IceCreamVanEffectFix
 }
 
 
+// ============= Load the saved custom player skin from gta_vc.set on game startup =============
+// ============= Contributed by CanerKaraca =============
+namespace SavedPlayerSkinFix
+{
+	static void* pPlayerInfo = nullptr;
+	static void (__thiscall* SetPlayerSkin)(void* playerInfo, const char* skin);
+
+	static void (__thiscall* orgUnloadTextures)(void* menuManager);
+	static void __fastcall UnloadTextures_ApplySavedSkin(void* menuManager)
+	{
+		SetPlayerSkin(pPlayerInfo, reinterpret_cast<const char*>(menuManager) + 0x15B);
+		orgUnloadTextures(menuManager);
+	}
+}
+
+
 void InjectDelayedPatches_VC_Common(bool bHasDebugMenu, const wchar_t* wcModulePath, const ModuleList& moduleList)
 {
 	using namespace Memory;
@@ -4720,6 +4736,23 @@ void Patch_VC_Common()
 
 		InterceptCall(get_effect_for_ice_cream_van, orgGetEffectForIceCreamVan, GetEffectForIceCreamVan_CheckForGuard);
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
+	}
+	TXN_CATCH();
+
+
+	// Fixed the saved custom player skin in gta_vc.set not being loaded on game startup
+	// Contributed by CanerKaraca
+	try
+	{
+		using namespace SavedPlayerSkinFix;
+
+		// This pattern fails by design on 1.1/Steam/JP
+		auto unload_textures_call = get_pattern("6A 00 6A 01 E8 ? ? ? ? 59 89 C1 E8 ? ? ? ? 89 D9 E8", 19);
+		auto set_player_skin = pattern("8D 83 5B 01 00 00 59 59 50 B9 ? ? ? ? E8").get_one();
+
+		pPlayerInfo = *set_player_skin.get<void*>(10);
+		ReadCall(set_player_skin.get<void>(14), SetPlayerSkin);
+		InterceptCall(unload_textures_call, orgUnloadTextures, UnloadTextures_ApplySavedSkin);
 	}
 	TXN_CATCH();
 }
