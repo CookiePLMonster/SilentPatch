@@ -2489,6 +2489,36 @@ namespace IceCreamVanEffectFix
 }
 
 
+// ============= Fix player outfit resetting after getting wasted, busted, or failing a critical mission =============
+// ============= Contributed by CanerKaraca =============
+namespace PreserveOutfitOnRespawn
+{
+	static bool HasGameBindings()
+	{
+		return EnsureBindings(ms_modelInfoPtrs);
+	}
+
+	template<std::size_t Index>
+	static inline void (__thiscall* orgUndress)(void* ped, const char* name);
+
+	template<std::size_t Index>
+	static void __fastcall Undress_PreserveOutfit(void* ped, void*, const char* name)
+	{
+		if (const auto* playerModelInfo = ms_modelInfoPtrs.Get()[0]; playerModelInfo != nullptr)
+		{
+			const char* currentName = playerModelInfo->GetModelName();
+			if (currentName[0] != '\0')
+			{
+				name = currentName;
+			}
+		}
+
+		orgUndress<Index>(ped, name);
+	}
+	HOOK_EACH_INIT(Undress, orgUndress, Undress_PreserveOutfit);
+}
+
+
 void InjectDelayedPatches_VC_Common(bool bHasDebugMenu, const wchar_t* wcModulePath, const ModuleList& moduleList)
 {
 	using namespace Memory;
@@ -4720,6 +4750,23 @@ void Patch_VC_Common()
 
 		InterceptCall(get_effect_for_ice_cream_van, orgGetEffectForIceCreamVan, GetEffectForIceCreamVan_CheckForGuard);
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
+	}
+	TXN_CATCH();
+
+
+	// Fix Tommy's outfit resetting to default after getting wasted, busted, or failing a critical mission
+	// Contributed by CanerKaraca
+	if (PreserveOutfitOnRespawn::HasGameBindings()) try
+	{
+		using namespace PreserveOutfitOnRespawn;
+
+		auto undress_calls = pattern("0F B6 05 ? ? ? ? 59 68 ? ? ? ? 6B C0 2E 8B 0C C5 ? ? ? ? E8").count(3);
+		std::array<void*, 3> undress = {
+			undress_calls.get(0).get<void>(0x17),
+			undress_calls.get(1).get<void>(0x17),
+			undress_calls.get(2).get<void>(0x17),
+		};
+		HookEach_Undress(undress, InterceptCall);
 	}
 	TXN_CATCH();
 }
