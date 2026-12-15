@@ -4722,6 +4722,38 @@ void Patch_VC_Common()
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
 	}
 	TXN_CATCH();
+
+
+	// Fix remaining randomness factors expecting a 16-bit rand() range like on PS2
+	// Contributed by CanerKaraca
+	{
+		// CCarAI::UpdateCarAI - Rhino Army exit chance (m_randomSeed > 10000)
+		try
+		{
+			auto rhino_seed = pattern("3D A2 00 00 00 75 08 66 81 7B 5A 10 27 76").count(2);
+			rhino_seed.for_each_result([](pattern_match match)
+			{
+				Patch<uint16_t>(match.get<void>(11), 10000u / 2u);
+			});
+		}
+		TXN_CATCH();
+
+		// CVehicle::InflictDamage - Damaged civilian vehicle flee chance (m_randomSeed < 35000)
+		try
+		{
+			auto flee_seed = get_pattern("80 BB 56 01 00 00 01 75 ? 66 81 7B 5A B8 88 73", 13);
+			Patch<uint16_t>(flee_seed, 35000u / 2u);
+		}
+		TXN_CATCH();
+
+		// CWeather::Update - Lightning strike chance (rand() < 200)
+		try
+		{
+			auto lightning_rand = get_pattern("E8 ? ? ? ? 0F B7 C0 25 FF FF 00 00 3D C8 00 00 00 7D");
+			InjectHook(lightning_rand, ConsoleRandomness::rand16);
+		}
+		TXN_CATCH();
+	}
 }
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
