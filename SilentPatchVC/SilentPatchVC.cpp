@@ -2489,6 +2489,32 @@ namespace IceCreamVanEffectFix
 }
 
 
+// ============= Prevent dead or dying cops from counting as witnesses =============
+namespace DeadCopWitnessFix
+{
+	static void* pContinueCheck;
+	static void* pSkipPed;
+	__declspec(naked) static void CheckCopAlive()
+	{
+		_asm
+		{
+			mov		eax, dword ptr [ebx+0x244] // CPed::m_nPedState
+			cmp		eax, 54 // PED_DIE
+			je		Skip
+			cmp		eax, 55 // PED_DEAD
+			je		Skip
+
+			fld		dword ptr [esp+0xC]
+			add		ebx, 0x34
+			jmp		[pContinueCheck]
+
+		Skip:
+			jmp		[pSkipPed]
+		}
+	}
+}
+
+
 void InjectDelayedPatches_VC_Common(bool bHasDebugMenu, const wchar_t* wcModulePath, const ModuleList& moduleList)
 {
 	using namespace Memory;
@@ -4720,6 +4746,23 @@ void Patch_VC_Common()
 
 		InterceptCall(get_effect_for_ice_cream_van, orgGetEffectForIceCreamVan, GetEffectForIceCreamVan_CheckForGuard);
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
+	}
+	TXN_CATCH();
+
+
+	// Prevent dead or dying cops from counting as witnesses
+	// Contributed by CanerKaraca
+	try
+	{
+		using namespace DeadCopWitnessFix;
+
+		auto police_presence = pattern("83 FD 01 74 0D 8D 45 FE 83 F8 01 76 05 83 FD 04 75 ? D9 44 24 0C 83 C3 34").get_one();
+
+		pSkipPed = police_presence.get<uint8_t>(18) + *police_presence.get<int8_t>(17);
+		pContinueCheck = police_presence.get<void>(25);
+
+		InjectHook(police_presence.get<void>(18), &CheckCopAlive, HookType::Jump);
+		Nop(police_presence.get<void>(23), 2);
 	}
 	TXN_CATCH();
 }
