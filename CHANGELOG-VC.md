@@ -92,6 +92,8 @@ All the remaining, non-critical fixes.
 * Water and blood on-screen droplets can no longer be placed under the HUD or radar on higher resolutions, and they are no longer confined to a small area of the screen when the zone or vehicle name shows on screen.
 * Fixed shell casings being ejected when firing the Python (revolver), Sniper Rifle, and Laser Scope Sniper Rifle - revolvers and bolt-action rifles don't eject casings (contributed by **CanerKaraca**).
 * Fixed a memory corruption in the ice cream attractor effect generation function. This resulted in less customers getting generated in the Distribution mission.
+* Fixed several Stats menu bugs: total distance traveled now includes plane and metric bike distances, Max. INSANE Jump distance and height display in feet when using imperial units, Fastest lap time in Hotring displays fractional seconds, Pilot Ranking displays properly with corrected thresholds, and Most/Least Favorite Radio Station handles unavailable MP3 tracks and ties properly (contributed by **CanerKaraca**).
+* Plane distance traveled and radio listening times now reset on New Game and on loading a save (contributed by **CanerKaraca**).
 * ⚙️ Fixed siren corona placements in Police, Firetruck, Ambulance, Enforcer, Vice Cheetah, and FBI Washington.
 * ⚙️ Added siren corona to FBI Washington.
 * ⚙️ Fixed taxi light corona placement for Taxi.
