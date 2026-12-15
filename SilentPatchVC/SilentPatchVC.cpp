@@ -2489,6 +2489,29 @@ namespace IceCreamVanEffectFix
 }
 
 
+// ============= Respect bCollisionProof when inflicting environmental damage to bikes and boats =============
+namespace VehicleCollisionProofFix
+{
+	__declspec(naked) static void CheckCollisionProofAndStatus()
+	{
+		_asm
+		{
+			mov		al, byte ptr [ebp+0x50]
+			shr		al, 3
+			movzx	edx, al
+			test	byte ptr [ebp+0x53], 8 // bCollisionProof
+			jnz		SkipDamage
+			cmp		edx, 5 // STATUS_WRECKED
+			ret
+
+		SkipDamage:
+			cmp		eax, eax // Set ZF
+			ret
+		}
+	}
+}
+
+
 void InjectDelayedPatches_VC_Common(bool bHasDebugMenu, const wchar_t* wcModulePath, const ModuleList& moduleList)
 {
 	using namespace Memory;
@@ -4720,6 +4743,24 @@ void Patch_VC_Common()
 
 		InterceptCall(get_effect_for_ice_cream_van, orgGetEffectForIceCreamVan, GetEffectForIceCreamVan_CheckForGuard);
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
+	}
+	TXN_CATCH();
+
+
+	// Respect bCollisionProof when inflicting environmental damage to bikes and boats
+	// Contributed by CanerKaraca
+	try
+	{
+		using namespace VehicleCollisionProofFix;
+
+		auto bike_damage_check = pattern("8A 55 50 C0 EA 03 0F B6 C2 83 F8 05 0F 84 ? ? ? ? D9 44 24 0C D8 25").get_one();
+		auto boat_damage_check = pattern("8A 45 50 C0 E8 03 0F B6 D0 83 FA 05 0F 84 ? ? ? ? D9 85 04 02 00 00").get_one();
+
+		Nop(bike_damage_check.get<void>(0), 7);
+		InjectHook(bike_damage_check.get<void>(7), &CheckCollisionProofAndStatus, HookType::Call);
+
+		Nop(boat_damage_check.get<void>(0), 7);
+		InjectHook(boat_damage_check.get<void>(7), &CheckCollisionProofAndStatus, HookType::Call);
 	}
 	TXN_CATCH();
 }
