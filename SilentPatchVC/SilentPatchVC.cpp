@@ -3373,6 +3373,27 @@ void InjectPostMSSPatches(const ModuleList& moduleList)
 	InjectPostMSSPatches_VC(moduleList);
 }
 
+// ============= Fix look flag and active weapon when answering mobile phone =============
+namespace AnswerMobileFix
+{
+	static void (__thiscall* ClearLookFlag)(void* ped);
+	static void (__thiscall* SetCurrentWeapon)(void* ped, int slot);
+	static void (__thiscall* orgRemoveWeaponAnims)(void* ped, int weapon, float blendDelta);
+	static void (__thiscall* orgRemoveWeaponModel)(void* ped, int modelIndex);
+
+	static void __fastcall RemoveWeaponAnims_ClearLookFlag(void* ped, int, int weapon, float blendDelta)
+	{
+		ClearLookFlag(ped);
+		orgRemoveWeaponAnims(ped, weapon, blendDelta);
+	}
+
+	static void __fastcall RemoveWeaponModel_ResetWeapon(void* ped, int, int modelIndex)
+	{
+		SetCurrentWeapon(ped, 0);
+		orgRemoveWeaponModel(ped, modelIndex);
+	}
+}
+
 void Patch_VC_10(uint32_t width, uint32_t height)
 {
 	using namespace Memory::DynBase;
@@ -4720,6 +4741,25 @@ void Patch_VC_Common()
 
 		InterceptCall(get_effect_for_ice_cream_van, orgGetEffectForIceCreamVan, GetEffectForIceCreamVan_CheckForGuard);
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
+	}
+	TXN_CATCH();
+
+
+	// Clear look flag and switch to unarmed slot when answering mobile phone
+	try
+	{
+		using namespace AnswerMobileFix;
+
+		auto clearLookFlag = get_pattern("53 89 CB 8A 83 4C 01 00 00 C0 E8 04 24 01 0F 84");
+		auto setCurrentWeapon = get_pattern("53 8B 5C 24 08 83 FB FF 56 57 55 89 CD 0F 84");
+		auto removeWepAnims = get_pattern("C7 83 44 02 00 00 24 00 00 00 0F BE 83 04 05 00 00 FF 35 ? ? ? ? 8D 04 40 8B 8C C3 08 04 00 00 51 89 D9 E8", 36);
+		auto removeWepModel = get_pattern("83 BB F8 04 00 00 2D 75 17 0F BE 93 04 05 00 00 8D 14 52 8B 84 D3 08 04 00 00 89 83 F8 04 00 00 89 D9 6A FF E8", 36);
+
+		ClearLookFlag = reinterpret_cast<decltype(ClearLookFlag)>(clearLookFlag);
+		SetCurrentWeapon = reinterpret_cast<decltype(SetCurrentWeapon)>(setCurrentWeapon);
+
+		InterceptCall(removeWepAnims, orgRemoveWeaponAnims, RemoveWeaponAnims_ClearLookFlag);
+		InterceptCall(removeWepModel, orgRemoveWeaponModel, RemoveWeaponModel_ResetWeapon);
 	}
 	TXN_CATCH();
 }
