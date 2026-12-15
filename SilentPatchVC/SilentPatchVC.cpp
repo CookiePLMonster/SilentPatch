@@ -4722,6 +4722,19 @@ void Patch_VC_Common()
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
 	}
 	TXN_CATCH();
+
+
+	// Fix Rhino soldiers exit probability assuming a 16-bit random seed range like on PS2
+	// Contributed by CanerKaraca
+	try
+	{
+		auto rhino_seed = pattern("3D A2 00 00 00 75 08 66 81 7B 5A 10 27 76").count(2);
+		rhino_seed.for_each_result([](pattern_match match)
+		{
+			Patch<uint16_t>(match.get<void>(11), 10000u / 2u);
+		});
+	}
+	TXN_CATCH();
 }
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
