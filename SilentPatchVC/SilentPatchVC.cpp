@@ -2489,6 +2489,43 @@ namespace IceCreamVanEffectFix
 }
 
 
+// ============= Display "Cheat Activated" for PC-specific cheats that were missing it =============
+namespace PCCheatMessageFix
+{
+	static void* pTheText;
+	static char* pKeyBoardCheatString;
+	static bool* pCigOn;
+
+	static const wchar_t* (__thiscall* GetText)(void* text, const char* key);
+	static void (*SetHelpMessage)(const wchar_t* text, bool quick, bool permanent);
+
+	static void ShowCheatActivatedMessage()
+	{
+		SetHelpMessage(GetText(pTheText, "CHEAT1"), true, false);
+	}
+
+	static void (__thiscall* orgDress)(void* ped);
+	static void __fastcall Dress_CheatActivated(void* ped)
+	{
+		orgDress(ped);
+		ShowCheatActivatedMessage();
+	}
+
+	static void ToggleCigaretteCheat()
+	{
+		*pKeyBoardCheatString = ' ';
+		*pCigOn = !*pCigOn;
+		ShowCheatActivatedMessage();
+	}
+
+	static void ClearCheatStringAndShowMessage()
+	{
+		*pKeyBoardCheatString = ' ';
+		ShowCheatActivatedMessage();
+	}
+}
+
+
 void InjectDelayedPatches_VC_Common(bool bHasDebugMenu, const wchar_t* wcModulePath, const ModuleList& moduleList)
 {
 	using namespace Memory;
@@ -4720,6 +4757,38 @@ void Patch_VC_Common()
 
 		InterceptCall(get_effect_for_ice_cream_van, orgGetEffectForIceCreamVan, GetEffectForIceCreamVan_CheckForGuard);
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
+	}
+	TXN_CATCH();
+
+
+	// Display "Cheat Activated" for PC-specific cheats that were missing it
+	// Contributed by CanerKaraca
+	try
+	{
+		using namespace PCCheatMessageFix;
+
+		auto cheat_msg = pattern("B9 ? ? ? ? C6 05 ? ? ? ? 20 6A 00 6A 01 68 ? ? ? ? E8 ? ? ? ? 50 E8 ? ? ? ? 83 C4 0C C6 05 ? ? ? ? 01 C6 05 ? ? ? ? 01 E9").get_one();
+		auto dress_call = get_pattern("53 E8 ? ? ? ? 89 C3 80 BB AC 03 00 00 00 74 02 5B C3 8B 44 24 08 89 D9 50 E8 ? ? ? ? 6A 00 E8 ? ? ? ? 59 89 D9 E8", 41);
+		auto cig_cheat = pattern("31 C0 80 3D ? ? ? ? 00 C6 05 ? ? ? ? 20 75 01 40 A2 ? ? ? ? EB").get_one();
+		auto fat_cheat = pattern("C7 05 ? ? ? ? B8 1E 85 3E C6 05 ? ? ? ? 20 EB").get_one();
+		auto skinny_cheat = pattern("C7 05 ? ? ? ? 9A 99 99 BE C6 05 ? ? ? ? 20 83 C4 10").get_one();
+
+		pTheText = *cheat_msg.get<void*>(1);
+		pKeyBoardCheatString = *cheat_msg.get<char*>(7);
+		pCigOn = *cig_cheat.get<bool*>(4);
+		ReadCall(cheat_msg.get<void>(21), GetText);
+		ReadCall(cheat_msg.get<void>(27), SetHelpMessage);
+
+		InterceptCall(dress_call, orgDress, Dress_CheatActivated);
+
+		InjectHook(cig_cheat.get<void>(0), &ToggleCigaretteCheat, HookType::Call);
+		Nop(cig_cheat.get<void>(5), 19);
+
+		Nop(fat_cheat.get<void>(10), 2);
+		InjectHook(fat_cheat.get<void>(12), &ClearCheatStringAndShowMessage, HookType::Call);
+
+		Nop(skinny_cheat.get<void>(10), 2);
+		InjectHook(skinny_cheat.get<void>(12), &ClearCheatStringAndShowMessage, HookType::Call);
 	}
 	TXN_CATCH();
 }
