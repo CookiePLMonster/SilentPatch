@@ -2489,6 +2489,23 @@ namespace IceCreamVanEffectFix
 }
 
 
+// ============= Allow shooting through windshields of big vehicles from below =============
+namespace BigVehicleWindshieldFix
+{
+	__declspec(naked) static void CheckUpDotOrIsBig()
+	{
+		_asm
+		{
+			test	ah, 0x41 // DotProduct(distVec, veh->GetUp()) <= 0.0f
+			jnz		AllowBreak
+			test	byte ptr [ebx+0x1FA], 4 // CVehicle::bIsBig
+		AllowBreak:
+			ret
+		}
+	}
+}
+
+
 void InjectDelayedPatches_VC_Common(bool bHasDebugMenu, const wchar_t* wcModulePath, const ModuleList& moduleList)
 {
 	using namespace Memory;
@@ -4720,6 +4737,20 @@ void Patch_VC_Common()
 
 		InterceptCall(get_effect_for_ice_cream_van, orgGetEffectForIceCreamVan, GetEffectForIceCreamVan_CheckForGuard);
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
+	}
+	TXN_CATCH();
+
+
+	// Allow shooting through windshields of big vehicles from below
+	// Contributed by CanerKaraca
+	try
+	{
+		using namespace BigVehicleWindshieldFix;
+
+		auto windshield_check = pattern("D9 C1 8D 7B 24 D8 4F 04 D9 C1 D8 0F DE C1 D9 C3 D8 4F 08 DE C1 D8 1D ? ? ? ? DF E0 F6 C4 04 0F 85 ? ? ? ? 80 E4 45 F6 C4 41 0F 84").get_one();
+
+		Nop(windshield_check.get<void>(38), 1);
+		InjectHook(windshield_check.get<void>(39), &CheckUpDotOrIsBig, HookType::Call);
 	}
 	TXN_CATCH();
 }
