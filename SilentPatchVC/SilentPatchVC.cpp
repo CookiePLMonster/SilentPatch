@@ -1656,8 +1656,9 @@ namespace VariableResets
 
 	using ResetShortToOne_t = ResetToValue_t<short, 1>;
 
-	using VarVariant = std::variant< ExternalRef<bool>, ExternalRef<int>, ExternalRef<ResetShortToOne_t> >;
+	using VarVariant = std::variant< ExternalRef<bool>, ExternalRef<int>, ExternalRef<float>, ExternalRef<ResetShortToOne_t> >;
 	static std::vector<VarVariant> GameVariablesToReset;
+	static std::array<float, 10>* RadioListenTimeArray;
 
 	template<typename T>
 	static void AddVariableToReset(std::string_view pattern, std::ptrdiff_t offset = 0) try
@@ -1673,6 +1674,10 @@ namespace VariableResets
 			std::visit( []( auto&& v ) {
 				v.Get() = {};
 				}, var );
+		}
+		if ( RadioListenTimeArray != nullptr )
+		{
+			*RadioListenTimeArray = {};
 		}
 	}
 
@@ -3373,6 +3378,210 @@ void InjectPostMSSPatches(const ModuleList& moduleList)
 	InjectPostMSSPatches_VC(moduleList);
 }
 
+// ============= Fix ConstructStatLine stats bugs (total distance, insane jumps, pilot ranking, favorite radio) =============
+namespace StatsFixes
+{
+	static const float* DistanceTravelledByBike;
+	static const float* DistanceTravelledByHelicoptor;
+	static const float* DistanceTravelledByPlane;
+
+	__declspec(naked) static void AddHeliAndPlane()
+	{
+		_asm
+		{
+			mov		eax, DistanceTravelledByHelicoptor
+			fadd	dword ptr [eax]
+			mov		eax, DistanceTravelledByPlane
+			fadd	dword ptr [eax]
+			ret
+		}
+	}
+
+	__declspec(naked) static void AddBikeHeliAndPlane()
+	{
+		_asm
+		{
+			mov		eax, DistanceTravelledByBike
+			fadd	dword ptr [eax]
+			jmp		AddHeliAndPlane
+		}
+	}
+
+	struct MaxJumpStat
+	{
+		const float* pMeters;
+		void* metricContinue;
+		const char* imperialKey;
+	};
+
+	static constexpr float METERS_TO_FEET = 3.280839895f;
+	static float ImperialJumpValue;
+	static void* BuildStatLineFstpJmp;
+	static MaxJumpStat MaxJumpDistStat;
+	static MaxJumpStat MaxJumpHeightStat;
+
+	static bool __fastcall ConvertJumpToImperial(const MaxJumpStat* stat)
+	{
+		if (Localization::IsMetric_LocaleBased())
+			return false;
+		ImperialJumpValue = *stat->pMeters * METERS_TO_FEET;
+		return true;
+	}
+
+	__declspec(naked) static void MaxJump_ImperialFix_Common()
+	{
+		_asm
+		{
+			push	ecx
+			call	ConvertJumpToImperial
+			pop		ecx
+			test	al, al
+			jnz		Imperial
+			mov		eax, [ecx]MaxJumpStat.pMeters
+			fld		dword ptr [eax]
+			jmp		[ecx]MaxJumpStat.metricContinue
+		Imperial:
+			push	0
+			push	0
+			push	1
+			push	offset ImperialJumpValue
+			push	[ecx]MaxJumpStat.imperialKey
+			jmp		BuildStatLineFstpJmp
+		}
+	}
+
+	__declspec(naked) static void MaxJumpDist_ImperialFix()
+	{
+		_asm
+		{
+			mov		ecx, offset MaxJumpDistStat
+			jmp		MaxJump_ImperialFix_Common
+		}
+	}
+
+	__declspec(naked) static void MaxJumpHeight_ImperialFix()
+	{
+		_asm
+		{
+			mov		ecx, offset MaxJumpHeightStat
+			jmp		MaxJump_ImperialFix_Common
+		}
+	}
+
+	static float __fastcall CalcHotringLapTime(int, int32_t ms)
+	{
+		return static_cast<float>(ms / 10) / 100.0f;
+	}
+
+	static uint16_t* StatLineBuffer;
+	static void* PilotLabelPrintTarget;
+	static void* PilotRankPrintTarget;
+	static void* PilotAfterTarget;
+
+	static const char* __fastcall GetPilotRankKey(int32_t hours, int32_t minutes)
+	{
+		const int32_t totalMinutes = hours * 60 + minutes;
+		if (totalMinutes < 5)
+			return nullptr;
+
+		static constexpr struct { int32_t maxMinutes; const char* key; } ranks[] = {
+			{   10, "ST_PR01" }, {   20, "ST_PR02" }, {   30, "ST_PR03" },
+			{   60, "ST_PR04" }, {   90, "ST_PR05" }, {  120, "ST_PR06" },
+			{  150, "ST_PR07" }, {  180, "ST_PR08" }, {  210, "ST_PR09" },
+			{  240, "ST_PR10" }, {  300, "ST_PR11" }, {  600, "ST_PR12" },
+			{ 1200, "ST_PR13" }, { 1500, "ST_PR14" }, { 1800, "ST_PR15" },
+			{ 2942, "ST_PR16" }, { 3000, "ST_PR17" }, { 6000, "ST_PR18" },
+		};
+
+		for (const auto& r : ranks)
+		{
+			if (totalMinutes < r.maxMinutes)
+				return r.key;
+		}
+		return "ST_PR19";
+	}
+
+	__declspec(naked) static void PilotRanking_Fix()
+	{
+		_asm
+		{
+			mov		ecx, edi
+			mov		edx, ebx
+			call	GetPilotRankKey
+			test	eax, eax
+			jz		SkipPilot
+			cmp		ebp, esi
+			je		PrintLabel
+			inc		ebp
+			cmp		ebp, esi
+			je		PrintRank
+			inc		ebp
+		SkipPilot:
+			jmp		PilotAfterTarget
+		PrintLabel:
+			jmp		PilotLabelPrintTarget
+		PrintRank:
+			mov		ecx, StatLineBuffer
+			mov		word ptr [ecx], 0
+			push	eax
+			jmp		PilotRankPrintTarget
+		}
+	}
+
+	static void* DMAudio;
+	static bool (__thiscall* IsMP3RadioChannelAvailable)(void* audio);
+	static float* FavoriteRadioStationList;
+	static int32_t CachedMostRadio;
+	static int32_t CachedLeastRadio;
+	static void* RadioShowTarget;
+	static void* RadioSkipTarget;
+
+	static bool __fastcall FindFavoriteRadioStations(const float* listenTimes)
+	{
+		const int32_t numRadios = IsMP3RadioChannelAvailable(DMAudio) ? 10 : 9;
+		for (int32_t i = 0; i < 10; ++i)
+			FavoriteRadioStationList[i] = listenTimes[i];
+
+		float mostTime = FavoriteRadioStationList[0];
+		float leastTime = FavoriteRadioStationList[0];
+		int32_t mostIdx = 0;
+		int32_t leastIdx = 0;
+
+		for (int32_t i = 1; i < numRadios; ++i)
+		{
+			if (FavoriteRadioStationList[i] > mostTime)
+			{
+				mostTime = FavoriteRadioStationList[i];
+				mostIdx = i;
+			}
+			if (FavoriteRadioStationList[i] < leastTime)
+			{
+				leastTime = FavoriteRadioStationList[i];
+				leastIdx = i;
+			}
+		}
+
+		CachedMostRadio = mostIdx;
+		CachedLeastRadio = leastIdx;
+		return mostIdx != leastIdx;
+	}
+
+	__declspec(naked) static void FindFavoriteRadioStations_Hook()
+	{
+		_asm
+		{
+			mov		ecx, eax
+			call	FindFavoriteRadioStations
+			test	al, al
+			jz		SkipRadio
+			jmp		RadioShowTarget
+		SkipRadio:
+			jmp		RadioSkipTarget
+		}
+	}
+}
+
+
 void Patch_VC_10(uint32_t width, uint32_t height)
 {
 	using namespace Memory::DynBase;
@@ -4042,6 +4251,18 @@ void Patch_VC_Common()
 		AddVariableToReset<int>("FF 0D ? ? ? ? EB 15 90", 2); // CWeather::StreamAfterRainTimer
 		AddVariableToReset<ResetShortToOne_t>("0F BF 05 ? ? ? ? 89 CD", 3); // CPed::nThreatReactionRangeMultiplier
 		AddVariableToReset<ResetShortToOne_t>("0F BF 05 ? ? ? ? 89 6C 24", 3); // CPed::nEnterCarRangeMultiplier
+		AddVariableToReset<float>("8B 85 A8 03 00 00 EB 02 31 C0 D9 05 ? ? ? ? D8 80 00 01 00 00 D9 1D", 12); // CStats::DistanceTravelledByPlane
+
+		// cMusicManager::m_aListenTimeArray
+		try
+		{
+			uint8_t* fn1 = nullptr;
+			uint8_t* fn2 = nullptr;
+			ReadCall(get_pattern("B9 ? ? ? ? B3 01 DD D8 E8 ? ? ? ? 31 ? 89 ? D9 EE D9 EE EB 24", 9), fn1);
+			ReadCall(fn1 + 12, fn2);
+			RadioListenTimeArray = reinterpret_cast<std::array<float, 10>*>(*reinterpret_cast<uint8_t**>(fn1 + 8) + *reinterpret_cast<ptrdiff_t*>(fn2 + 2));
+		}
+		TXN_CATCH();
 	}
 	TXN_CATCH();
 
@@ -4720,6 +4941,114 @@ void Patch_VC_Common()
 
 		InterceptCall(get_effect_for_ice_cream_van, orgGetEffectForIceCreamVan, GetEffectForIceCreamVan_CheckForGuard);
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
+	}
+	TXN_CATCH();
+
+
+	// Include bike (metric) and plane distances in Total distance travelled stats
+	try
+	{
+		using namespace StatsFixes;
+
+		auto distPlane = pattern("8B 85 A8 03 00 00 EB 02 31 C0 D9 05 ? ? ? ? D8 80 00 01 00 00 D9 1D").get_one();
+		auto totDis = pattern("6A 01 D8 05 ? ? ? ? D8 05 ? ? ? ? D8 05 ? ? ? ? D8 0D").get_one();
+		auto totDisM = pattern("6A 01 D8 05 ? ? ? ? D8 05 ? ? ? ? D9 7C 24 10").get_one();
+
+		DistanceTravelledByPlane = *distPlane.get<const float*>(12);
+		DistanceTravelledByBike = *totDis.get<const float*>(10);
+		DistanceTravelledByHelicoptor = *totDis.get<const float*>(16);
+
+		InjectHook(totDis.get<void>(14), AddHeliAndPlane, HookType::Call);
+		Nop(totDis.get<void>(14 + 5), 1);
+
+		InjectHook(totDisM.get<void>(8), AddBikeHeliAndPlane, HookType::Call);
+		Nop(totDisM.get<void>(8 + 5), 1);
+	}
+	TXN_CATCH();
+
+
+	// Display Max INSANE Jump distance and height in feet when using imperial units
+	try
+	{
+		using namespace StatsFixes;
+
+		auto mxcardm = pattern("83 C5 07 39 F5 75 ? D9 05 ? ? ? ?").get_one();
+		const int8_t rel8 = *mxcardm.get<int8_t>(6);
+		uint8_t* mxcarjmStart = mxcardm.get<uint8_t>(7 + rel8);
+
+		MaxJumpDistStat = { *mxcardm.get<const float*>(9), mxcardm.get<void>(7 + 6), "MXCARD" };
+		MaxJumpHeightStat = { *reinterpret_cast<const float**>(mxcarjmStart + 9), mxcarjmStart + 7 + 6, "MXCARJ" };
+		ReadCall(mxcarjmStart - 5, BuildStatLineFstpJmp);
+
+		InjectHook(mxcardm.get<void>(7), MaxJumpDist_ImperialFix, HookType::Jump);
+		Nop(mxcardm.get<void>(7 + 5), 1);
+
+		InjectHook(mxcarjmStart + 7, MaxJumpHeight_ImperialFix, HookType::Jump);
+		Nop(mxcarjmStart + 7 + 5, 1);
+	}
+	TXN_CATCH();
+
+
+	// Display fractional seconds for Fastest lap time in Hotring (STFT_22)
+	try
+	{
+		using namespace StatsFixes;
+
+		auto hotringLap = pattern("85 D2 74 3D 39 F5 75 38 B8 D3 4D 62 10 89 D5 F7 EA C1 ED 1F 6A 00 6A 00 6A 01 C1 FA 06 01 D5 89 6C 24 14 DB 44 24 14").get_one();
+
+		InjectHook(hotringLap.get<void>(8), CalcHotringLapTime, HookType::Call);
+		Patch(hotringLap.get<void>(8 + 5), { 0x6A, 0x00, 0x6A, 0x00, 0x6A, 0x01 });
+		Nop(hotringLap.get<void>(8 + 11), 20);
+	}
+	TXN_CATCH();
+
+
+	// Fix Pilot Ranking label missing under 1h and broken hour/minute threshold checks
+	try
+	{
+		using namespace StatsFixes;
+
+		auto pilotStart = pattern("45 85 FF 74 17 39 F5 75 12 6A 00 6A 00 6A 00 6A 00 68").get_one();
+		auto pilotEnd = pattern("39 F5 75 19 31 C0 66 A3 ? ? ? ? 68 ? ? ? ? DD D8 B9 ? ? ? ? E9").get_one();
+
+		PilotLabelPrintTarget = pilotStart.get<void>(9);
+		StatLineBuffer = *pilotEnd.get<uint16_t*>(8);
+		PilotRankPrintTarget = pilotEnd.get<void>(17);
+		PilotAfterTarget = pilotEnd.get<void>(30);
+
+		InjectHook(pilotStart.get<void>(1), PilotRanking_Fix, HookType::Jump);
+	}
+	TXN_CATCH();
+
+
+	// Fix Most/Least Favorite Radio Station handling unavailable MP3 station and ties
+	try
+	{
+		using namespace StatsFixes;
+
+		auto radioStart = pattern("B9 ? ? ? ? B3 01 DD D8 E8 ? ? ? ? 31 ? 89 ? D9 EE D9 EE EB 24").get_one();
+		auto radioMost = pattern("D9 05 ? ? ? ? 31 C9 31 ? DD DA EB 18").get_one();
+		auto radioLeast = pattern("D9 05 ? ? ? ? 31 DB 31 ? DD DA EB 1B").get_one();
+		auto radioLeastMp3 = pattern("DE D9 B9 ? ? ? ? E8 ? ? ? ? 84 C0 75 0A 83 FB 09 75 05 BB 08 00 00 00").get_one();
+
+		DMAudio = *radioStart.get<void*>(1);
+		FavoriteRadioStationList = *radioMost.get<float*>(2);
+		ReadCall(radioLeastMp3.get<void>(7), IsMP3RadioChannelAvailable);
+		RadioShowTarget = radioStart.get<void>(77);
+
+		ReadOffsetValue(radioStart.get<void>(73), RadioSkipTarget);
+
+		InjectHook(radioStart.get<void>(22), FindFavoriteRadioStations_Hook, HookType::Jump);
+
+		Patch(radioMost.get<void>(), { 0x8B, 0x0D });
+		Patch<const void*>(radioMost.get<void>(2), &CachedMostRadio);
+		Patch(radioMost.get<void>(6), { 0xEB, 0x28 });
+
+		Patch(radioLeast.get<void>(), { 0x8B, 0x1D });
+		Patch<const void*>(radioLeast.get<void>(2), &CachedLeastRadio);
+		Patch(radioLeast.get<void>(6), { 0xEB, 0x2B });
+
+		Nop(radioLeastMp3.get<void>(2), 24);
 	}
 	TXN_CATCH();
 }
