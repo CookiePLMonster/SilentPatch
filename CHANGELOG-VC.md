@@ -92,6 +92,7 @@ All the remaining, non-critical fixes.
 * Water and blood on-screen droplets can no longer be placed under the HUD or radar on higher resolutions, and they are no longer confined to a small area of the screen when the zone or vehicle name shows on screen.
 * Fixed shell casings being ejected when firing the Python (revolver), Sniper Rifle, and Laser Scope Sniper Rifle - revolvers and bolt-action rifles don't eject casings (contributed by **CanerKaraca**).
 * Fixed a memory corruption in the ice cream attractor effect generation function. This resulted in less customers getting generated in the Distribution mission.
+* Additional game variables and states now reset on New Game and on loading a save, including the cheat flag, shortcut taxi drop-off state, active fires, drunk blur, credits, script roadblocks, shadows, skidmarks, coronas, moon size, crosshair state, daily police spending cache, and leftover weather/script/buoyancy states (contributed by **CanerKaraca**).
 * ⚙️ Fixed siren corona placements in Police, Firetruck, Ambulance, Enforcer, Vice Cheetah, and FBI Washington.
 * ⚙️ Added siren corona to FBI Washington.
 * ⚙️ Fixed taxi light corona placement for Taxi.
