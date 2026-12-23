@@ -3368,6 +3368,40 @@ void InjectDelayedPatches(const ModuleList& moduleList)
 	Common::Patches::III_VC_DelayedCommon(hasDebugMenu, wcModulePath, moduleList);
 }
 
+// ============= Contributed by CanerKaraca =============
+// ============= Copy component matrices from the reference model when fixing a vehicle =============
+namespace AutomobileFixFrames
+{
+	static void __fastcall ResetFrames(CEntity* car)
+	{
+		RpClump* origClump = ms_modelInfoPtrs.Get()[car->GetModelIndex()]->m_clump;
+		RwFrame** carNodes = reinterpret_cast<RwFrame**>(reinterpret_cast<uintptr_t>(car) + 0x394);
+		for (int i = 7; i < 20; ++i)
+		{
+			if (RwFrame* frame = carNodes[i]; frame != nullptr)
+			{
+				RwMatrix* mat = RwFrameGetMatrix(frame);
+				if (RwFrame* origFrame = origClump != nullptr ? CVehicleModelInfo::GetFrameFromId(origClump, i) : nullptr; origFrame != nullptr)
+				{
+					const RwMatrix* origMat = RwFrameGetMatrix(origFrame);
+					mat->right = origMat->right;
+					mat->up = origMat->up;
+					mat->at = origMat->at;
+					mat->pos = origMat->pos;
+				}
+				else
+				{
+					mat->right = { 1.0f, 0.0f, 0.0f };
+					mat->up = { 0.0f, 1.0f, 0.0f };
+					mat->at = { 0.0f, 0.0f, 1.0f };
+				}
+				mat->flags &= ~(static_cast<uint32_t>(rwMATRIXINTERNALIDENTITY) | static_cast<uint32_t>(rwMATRIXTYPEORTHONORMAL));
+			}
+		}
+	}
+}
+
+
 void InjectPostMSSPatches(const ModuleList& moduleList)
 {
 	InjectPostMSSPatches_VC(moduleList);
@@ -4720,6 +4754,22 @@ void Patch_VC_Common()
 
 		InterceptCall(get_effect_for_ice_cream_van, orgGetEffectForIceCreamVan, GetEffectForIceCreamVan_CheckForGuard);
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
+	}
+	TXN_CATCH();
+
+
+	// Contributed by CanerKaraca
+	// Copy component matrices from the reference model in CAutomobile::Fix instead of resetting rotation to 0,0,0
+	if (EnsureBindings(ms_modelInfoPtrs) && CVehicleModelInfo::HasGameBindings_Extras()) try
+	{
+		using namespace AutomobileFixFrames;
+
+		auto fixLoop = pattern("BD 07 00 00 00 8B 84 AB 94 03 00 00 85 C0 74 32 83 C0 10").get_one();
+
+		// mov ecx, ebx \ call ResetFrames \ nop...
+		Patch<uint16_t>(fixLoop.get<void>(), 0xD989);
+		InjectHook(fixLoop.get<void>(2), ResetFrames, HookType::Call);
+		Nop(fixLoop.get<void>(7), 0x48 - 7);
 	}
 	TXN_CATCH();
 }
