@@ -2489,6 +2489,28 @@ namespace IceCreamVanEffectFix
 }
 
 
+// ============= Fix Rampage font having an inverted manual shadow and leaked drop shadow =============
+namespace DarkelDropShadowFix
+{
+	static void (*SetDropShadowPosition)(short);
+	static void (*SetDropColor)(const CRGBA&);
+
+	static void (*orgDrawMessages)();
+	static void DrawMessages_ResetDropShadow()
+	{
+		SetDropShadowPosition(0);
+		orgDrawMessages();
+		SetDropShadowPosition(0);
+	}
+
+	static void SetDropShadowInsteadOfPrintString(float, float, const wchar_t*)
+	{
+		SetDropColor(CRGBA(0, 0, 0, 255));
+		SetDropShadowPosition(2);
+	}
+}
+
+
 void InjectDelayedPatches_VC_Common(bool bHasDebugMenu, const wchar_t* wcModulePath, const ModuleList& moduleList)
 {
 	using namespace Memory;
@@ -4720,6 +4742,32 @@ void Patch_VC_Common()
 
 		InterceptCall(get_effect_for_ice_cream_van, orgGetEffectForIceCreamVan, GetEffectForIceCreamVan_CheckForGuard);
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
+	}
+	TXN_CATCH();
+
+
+	// Fix Rampage font double/inverted shadow (replicates the official JP fix on 1.0/1.1/Steam)
+	try
+	{
+		using namespace DarkelDropShadowFix;
+
+		auto dropShadowFuncs = pattern("8B 44 24 04 66 A3 ? ? ? ? C3 00 00 00 00 00 53 83 EC 10 8B 5C 24 18 8A 13 88 15").get_one();
+		auto drawMessagesCall = get_pattern("80 3D ? ? ? ? 00 74 09 E8 ? ? ? ? EB 07", 0x2B);
+
+		SetDropShadowPosition = reinterpret_cast<void(*)(short)>(dropShadowFuncs.get<void>(0));
+		SetDropColor = reinterpret_cast<void(*)(const CRGBA&)>(dropShadowFuncs.get<void>(0x10));
+
+		InterceptCall(drawMessagesCall, orgDrawMessages, DrawMessages_ResetDropShadow);
+
+		try
+		{
+			auto timerShadow = get_pattern("68 FF 00 00 00 6A 00 6A 00 6A 00 E8 ? ? ? ? 8D 44 24 14 50 E8 ? ? ? ? DB 05 ? ? ? ? 59 68", 0x5B);
+			auto killsShadow = get_pattern("68 FF 00 00 00 6A 00 6A 00 6A 00 E8 ? ? ? ? 8D 44 24 1C 50 E8 ? ? ? ? DB 05 ? ? ? ? 59 68", 0x5B);
+
+			InjectHook(timerShadow, SetDropShadowInsteadOfPrintString, HookType::Call);
+			InjectHook(killsShadow, SetDropShadowInsteadOfPrintString, HookType::Call);
+		}
+		TXN_CATCH();
 	}
 	TXN_CATCH();
 }
