@@ -1655,14 +1655,48 @@ namespace VariableResets
 	};
 
 	using ResetShortToOne_t = ResetToValue_t<short, 1>;
+	using ResetUIntToMax_t = ResetToValue_t<uint32_t, UINT32_MAX>;
+	using ResetIntToThree_t = ResetToValue_t<int, 3>;
+	using ResetIntToSix_t = ResetToValue_t<int, 6>;
+	using ResetIntTo9600_t = ResetToValue_t<int, 9600>;
 
-	using VarVariant = std::variant< ExternalRef<bool>, ExternalRef<int>, ExternalRef<ResetShortToOne_t> >;
+	using VarVariant = std::variant<
+		ExternalRef<bool>,
+		ExternalRef<int>,
+		ExternalRef<uint32_t>,
+		ExternalRef<float>,
+		ExternalRef<ResetShortToOne_t>,
+		ExternalRef<ResetUIntToMax_t>,
+		ExternalRef<ResetIntToThree_t>,
+		ExternalRef<ResetIntToSix_t>,
+		ExternalRef<ResetIntTo9600_t>
+	>;
 	static std::vector<VarVariant> GameVariablesToReset;
+	static ExternalRef<uint8_t> GangAttackWithCops;
+	static ExternalRef<uint8_t> PlayerInfo;
+	static ExternalRef<uint8_t> RainStreakTimers;
+
+	static ExternalRef<uint8_t> FireManager;
+	static void (__thiscall* FireExtinguish)(void*);
+	static void (*ClearScriptRoadBlocks)();
+	static void (*RouteNodeInitialise)();
+	static void (*SkidmarksClear)();
+	static void (*CoronasInit)();
+	static ExternalRef<uint8_t> StaticShadows;
+	static ExternalRef<void*> EmptyBunchList;
+	static ExternalRef<uint8_t> PolyBunches;
+	static ExternalRef<uint8_t> PermanentShadowTypes;
+
+	template<typename T>
+	static void AddVariableToReset(T* const* operandPtr)
+	{
+		GameVariablesToReset.emplace_back(std::in_place_type<ExternalRef<T>>, operandPtr);
+	}
 
 	template<typename T>
 	static void AddVariableToReset(std::string_view pattern, std::ptrdiff_t offset = 0) try
 	{
-		GameVariablesToReset.emplace_back(std::in_place_type<ExternalRef<T>>, hook::txn::get_pattern<T*>(pattern, offset));
+		AddVariableToReset<T>(hook::txn::get_pattern<T*>(pattern, offset));
 	}
 	TXN_CATCH();
 
@@ -1674,6 +1708,87 @@ namespace VariableResets
 				v.Get() = {};
 				}, var );
 		}
+		if ( GangAttackWithCops.Ensure() )
+		{
+			*reinterpret_cast<std::array<bool, 9>*>(GangAttackWithCops.Address() + 7) = {};
+		}
+		if ( PlayerInfo.Ensure() )
+		{
+			uint8_t* playerInfo = PlayerInfo.Address();
+			*reinterpret_cast<uint32_t*>(playerInfo + 0xB0) = 0; // m_nLastBumpPlayerCarTimer
+			*reinterpret_cast<uint32_t*>(playerInfo + 0xD8) = 0; // m_nTimeLostRemoteCar
+		}
+		if ( RainStreakTimers.Ensure() )
+		{
+			uint8_t* streaks = RainStreakTimers.Address();
+			for ( std::size_t i = 0; i < 35; ++i )
+			{
+				*reinterpret_cast<uint32_t*>(streaks + i * 0x1C) = 0;
+			}
+		}
+	}
+
+	static void ReInitRestartOnlyStates()
+	{
+		if ( FireManager.Ensure() && FireExtinguish != nullptr )
+		{
+			uint8_t* fireManager = FireManager.Address();
+			for ( std::size_t i = 0; i < 40; ++i )
+			{
+				uint8_t* fire = fireManager + 4 + i * 0x30;
+				if ( fire[0] != 0 )
+				{
+					FireExtinguish(fire);
+				}
+				fire[1] = 0; // m_bIsScriptFire
+			}
+			*reinterpret_cast<uint32_t*>(fireManager) = 0; // m_nTotalFires
+		}
+		if ( ClearScriptRoadBlocks != nullptr )
+		{
+			ClearScriptRoadBlocks();
+		}
+		if ( RouteNodeInitialise != nullptr )
+		{
+			RouteNodeInitialise();
+		}
+		if ( SkidmarksClear != nullptr )
+		{
+			SkidmarksClear();
+		}
+		if ( CoronasInit != nullptr )
+		{
+			CoronasInit();
+		}
+		if ( StaticShadows.Ensure() )
+		{
+			uint8_t* staticShadows = StaticShadows.Address();
+			for ( std::size_t i = 0; i < 48; ++i )
+			{
+				uint8_t* shadow = staticShadows + i * 0x40;
+				*reinterpret_cast<uint32_t*>(shadow) = 0;
+				*reinterpret_cast<void**>(shadow + 4) = nullptr;
+			}
+		}
+		if ( EmptyBunchList.Ensure() && PolyBunches.Ensure() )
+		{
+			constexpr std::size_t MAX_POLYBUNCHES = 380;
+			uint8_t* polyBunches = PolyBunches.Address();
+			EmptyBunchList.Get() = polyBunches;
+			for ( std::size_t i = 0; i < MAX_POLYBUNCHES; ++i )
+			{
+				void* next = (i == MAX_POLYBUNCHES - 1) ? nullptr : (polyBunches + (i + 1) * 0x68);
+				*reinterpret_cast<void**>(polyBunches + i * 0x68 + 0x54) = next;
+			}
+		}
+		if ( PermanentShadowTypes.Ensure() )
+		{
+			uint8_t* permanentShadowTypes = PermanentShadowTypes.Address();
+			for ( std::size_t i = 0; i < 48; ++i )
+			{
+				permanentShadowTypes[i * 0x38] = 0;
+			}
+		}
 	}
 
 	template<std::size_t Index>
@@ -1684,6 +1799,7 @@ namespace VariableResets
 	{
 		// First reinit "our" variables in case stock ones rely on those during resetting
 		ReInitOurVariables();
+		ReInitRestartOnlyStates();
 		orgReInitGameObjectVariables<Index>();
 	}
 	HOOK_EACH_INIT(ReInitGameObjectVariables, orgReInitGameObjectVariables, ReInitGameObjectVariables);
@@ -4042,6 +4158,128 @@ void Patch_VC_Common()
 		AddVariableToReset<int>("FF 0D ? ? ? ? EB 15 90", 2); // CWeather::StreamAfterRainTimer
 		AddVariableToReset<ResetShortToOne_t>("0F BF 05 ? ? ? ? 89 CD", 3); // CPed::nThreatReactionRangeMultiplier
 		AddVariableToReset<ResetShortToOne_t>("0F BF 05 ? ? ? ? 89 6C 24", 3); // CPed::nEnterCarRangeMultiplier
+		// Additional variables and states not reset on New Game / Load Game
+		AddVariableToReset<bool>("01 D9 80 3D ? ? ? ? 00 75 ? 83 3D ? ? ? ? 00 7E", 4); // CPad::bHasPlayerCheated
+		AddVariableToReset<bool>("FF 74 24 44 50 E8 ? ? ? ? C6 05 ? ? ? ? 00 83 C4 14", 12); // CGameLogic::MissionDropOffReadyToBeUsed
+		AddVariableToReset<bool>("6A 00 E8 ? ? ? ? 59 89 C1 E8 ? ? ? ? 84 C0 75 07 C6 05 ? ? ? ? 00", 21); // CPlayerPed::bDontAllowWeaponChange
+		AddVariableToReset<int>("8B 15 ? ? ? ? 89 D0 83 F8 02 0F 87 ? ? ? ? FF 24 85", 2); // CScrollBar::TonightsEvent
+		AddVariableToReset<float>("C7 05 ? ? ? ? 00 00 00 00 66 83 3D ? ? ? ? 02 74 ?", 2); // CWeather::WetRoads
+		AddVariableToReset<float>("66 83 3D ? ? ? ? 00 D9 15 ? ? ? ? 74 ? 66 83 3D", 10); // CWeather::Rain
+		AddVariableToReset<float>("74 ? D9 05 ? ? ? ? D8 35 ? ? ? ? 89 4C 24 08 D8 0D", 10); // CStats::TotalProgressInGame
+		AddVariableToReset<float>("D9 05 ? ? ? ? D8 0D ? ? ? ? D9 7C 24 0C 8B 44 24 0C 80 4C 24 0D 0C", 8); // CMBlur::Drunkness
+		AddVariableToReset<bool>("C6 05 ? ? ? ? 02 C7 05 ? ? ? ? 00 00 00 00 C6 05 ? ? ? ? 00 C7 05", 19); // CCarCtrl::bCarsGeneratedAroundCamera
+		AddVariableToReset<bool>("84 C9 74 02 B2 01 84 D2 74 ? 30 C0 A2 ? ? ? ? E9", 13); // CCredits::bCreditsGoing
+		AddVariableToReset<bool>("C6 05 ? ? ? ? 00 C7 05 ? ? ? ? 00 00 00 00 C7 05 ? ? ? ? 00 00 00 00 C7 05 ? ? ? ? 00 00 00 00 C6 05 ? ? ? ? FF", 2); // CWeaponEffects::gCrossHair.m_bActive
+		AddVariableToReset<ResetIntToThree_t>("F6 C4 45 75 ? A1 ? ? ? ? 40 83 E0 07 A3", 6); // CCoronas::MoonSize
+		AddVariableToReset<bool>("C6 05 ? ? ? ? 00 C6 05 ? ? ? ? 00 74 ? B9", 9); // CWorld::bProcessCutsceneOnly
+		AddVariableToReset<ResetUIntToMax_t>("31 C0 C6 05 ? ? ? ? 01 A3 ? ? ? ? A1 ? ? ? ? 3B 05 ? ? ? ? 74", 15); // CStats::ConstructStatLine lastProcessedDay
+
+		// CVehicle::bDisableRemoteDetonation & bDisableRemoteDetonationOnContact
+		try
+		{
+			auto match = pattern("E8 ? ? ? ? C6 05 ? ? ? ? 00 C6 05 ? ? ? ? 00 E8 ? ? ? ? 31 C0 83 0D").get_one();
+			AddVariableToReset<bool>(match.get<bool*>(7));
+			AddVariableToReset<bool>(match.get<bool*>(14));
+		}
+		TXN_CATCH();
+
+		// CWeather::Rainbow & SunGlare
+		try
+		{
+			auto match = pattern("D9 1D ? ? ? ? EB ? 89 C0 C7 05 ? ? ? ? 00 00 00 00 66 83 3D ? ? ? ? 04 74 ? C7 05").get_one();
+			AddVariableToReset<float>(match.get<float*>(2));
+			AddVariableToReset<float>(match.get<float*>(32));
+		}
+		TXN_CATCH();
+
+		// CWeather::LightningBurst, LightningFlashLastChange, LightningFlash
+		try
+		{
+			auto match = pattern("C6 05 ? ? ? ? 01 A3 ? ? ? ? A1 ? ? ? ? A3 ? ? ? ? C6 05 ? ? ? ? 01 EB ?").get_one();
+			AddVariableToReset<bool>(match.get<bool*>(2));
+			AddVariableToReset<uint32_t>(match.get<uint32_t*>(18));
+			AddVariableToReset<bool>(match.get<bool*>(24));
+		}
+		TXN_CATCH();
+
+		// CWeather::Streaks timers
+		RainStreakTimers.Bind("8B 83 ? ? ? ? 85 C0 0F 84 ? ? ? ? 8B 15 ? ? ? ? C7 44 24 ? 00 00 00 00 29 C2", 2);
+
+		// CPed::ProcessBuoyancy static timers
+		try
+		{
+			auto match = pattern("A1 ? ? ? ? 83 C4 1C 83 C0 50 A3 ? ? ? ? A1 ? ? ? ? 83 C0 64 A3").get_one();
+			AddVariableToReset<uint32_t>(match.get<uint32_t*>(12));
+			AddVariableToReset<uint32_t>(match.get<uint32_t*>(25));
+		}
+		TXN_CATCH();
+
+		// CAutomobile::ProcessBuoyancy static timers
+		try
+		{
+			auto match = pattern("A1 ? ? ? ? 83 C4 1C 05 2C 01 00 00 A3 ? ? ? ? A1 ? ? ? ? 83 C0 3C 80 7C 24 ? 00 A3").get_one();
+			AddVariableToReset<uint32_t>(match.get<uint32_t*>(14));
+			AddVariableToReset<uint32_t>(match.get<uint32_t*>(32));
+		}
+		TXN_CATCH();
+
+		// CWanted::nMaximumWantedLevel & MaximumWantedLevel
+		try
+		{
+			auto match = pattern("C7 05 ? ? ? ? 20 1C 00 00 C7 05 ? ? ? ? 06 00 00 00").get_one();
+			AddVariableToReset<ResetIntTo9600_t>(match.get<ResetIntTo9600_t*>(2));
+			AddVariableToReset<ResetIntToSix_t>(match.get<ResetIntToSix_t*>(12));
+		}
+		TXN_CATCH();
+
+		// CGangs::GangAttackWithCops
+		GangAttackWithCops.Bind("8B 44 24 04 83 F8 07 7C 05 83 F8 0F 7E 03 30 C0 C3 8A 80", 19);
+
+		// CWorld::Players (for m_nLastBumpPlayerCarTimer & m_nTimeLostRemoteCar)
+		PlayerInfo.Bind("31 DB BD ? ? ? ? 8D 80 00 00 00 00 89 E9 E8 ? ? ? ? 43 81 C5 70 01 00 00", 3);
+
+		// gFireManager & CFire::Extinguish
+		try
+		{
+			auto match = pattern("53 89 CB 80 3B 00 55 0F 84 ? ? ? ? 80 7B 01 00 75 06 FF 0D").get_one();
+			FireExtinguish = reinterpret_cast<decltype(FireExtinguish)>(match.get<void>(0));
+			FireManager.Bind(match.get<uint8_t*>(21));
+		}
+		TXN_CATCH();
+
+		// CRoadBlocks::ClearScriptRoadBlocks & CRouteNode::Initialise
+		try
+		{
+			auto match = pattern("00 00 80 3F E8 ? ? ? ? E8 ? ? ? ? 0F B6 05").get_one();
+			ReadCall(match.get<void>(4), ClearScriptRoadBlocks);
+			ReadCall(match.get<void>(9), RouteNodeInitialise);
+		}
+		TXN_CATCH();
+
+		// CSkidmarks::Clear
+		try
+		{
+			SkidmarksClear = reinterpret_cast<decltype(SkidmarksClear)>(get_pattern("31 C0 31 C9 89 C2 C6 81 ? ? ? ? 00 42 C6 81 ? ? ? ? 00 69 D2 58 01 00 00"));
+		}
+		TXN_CATCH();
+
+		// CCoronas::Init
+		try
+		{
+			CoronasInit = reinterpret_cast<decltype(CoronasInit)>(get_pattern("53 56 55 E8 ? ? ? ? 68 ? ? ? ? E8 ? ? ? ? 59 50 E8 ? ? ? ? 31 DB 59 BD"));
+		}
+		TXN_CATCH();
+
+		// CShadows (aStaticShadows, pEmptyBunchList, aPolyBunches, aPermanentShadows)
+		StaticShadows.Bind("83 C0 08 C7 82 ? ? ? ? 00 00 00 00 C7 82 ? ? ? ? 00 00 00 00", 5);
+		try
+		{
+			auto bunchMatch = pattern("31 D2 C7 05 ? ? ? ? ? ? ? ? 31 C0 89 D5 B9").get_one();
+			EmptyBunchList.Bind(bunchMatch.get<void**>(4));
+			PolyBunches.Bind(bunchMatch.get<uint8_t*>(8));
+		}
+		TXN_CATCH();
+		PermanentShadowTypes.Bind("C7 05 ? ? ? ? 00 00 00 00 89 C3 C6 81 ? ? ? ? 00 43 81 C1 C0 01 00 00", 14);
 	}
 	TXN_CATCH();
 
