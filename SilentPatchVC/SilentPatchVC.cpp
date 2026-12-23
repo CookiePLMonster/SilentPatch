@@ -3368,6 +3368,63 @@ void InjectDelayedPatches(const ModuleList& moduleList)
 	Common::Patches::III_VC_DelayedCommon(hasDebugMenu, wcModulePath, moduleList);
 }
 
+// ============= Contributed by CanerKaraca =============
+// ============= Fix Predator cannon not triggering police attention =============
+namespace PredatorCannonFix
+{
+	static void* pCurrentShooter = nullptr;
+
+	static void (__thiscall* orgFireFixedMachineGuns)(void* veh);
+	static bool (__thiscall* orgPedInflictDamage)(void* ped, void* damagedBy, int weaponType, float damage, int pedPiece, uint8_t direction);
+	static void (__thiscall* orgVehicleInflictDamage)(void* veh, void* damagedBy, int weaponType, float damage, CVector pos);
+	static void (*RegisterEvent)(int eventType, int entityType, void* entity, void* criminal, int time);
+
+	static void __fastcall FireFixedMachineGuns_TrackShooter(void* veh)
+	{
+		const uint32_t prevFireTime = *reinterpret_cast<const uint32_t*>(reinterpret_cast<uintptr_t>(veh) + 0x218);
+		void* const driver = *reinterpret_cast<void* const*>(reinterpret_cast<uintptr_t>(veh) + 0x1A8);
+
+		pCurrentShooter = driver;
+		orgFireFixedMachineGuns(veh);
+		pCurrentShooter = nullptr;
+
+		if (driver != nullptr && *reinterpret_cast<const uint32_t*>(reinterpret_cast<uintptr_t>(veh) + 0x218) != prevFireTime)
+		{
+			RegisterEvent(4 /* EVENT_GUNSHOT */, 2 /* EVENT_ENTITY_VEHICLE */, veh, driver, 1000);
+		}
+	}
+
+	static bool __fastcall PedInflictDamage_Predator(void* victimPed, int, void* damagedBy, int weaponType, float damage, int pedPiece, uint8_t direction)
+	{
+		if (pCurrentShooter != nullptr)
+		{
+			damagedBy = pCurrentShooter;
+			const bool isCop = *reinterpret_cast<const uint32_t*>(reinterpret_cast<uintptr_t>(victimPed) + 0x3D4) == 6;
+			RegisterEvent(isCop ? 12 /* EVENT_SHOOT_COP */ : 11 /* EVENT_SHOOT_PED */, 1 /* EVENT_ENTITY_PED */, victimPed, pCurrentShooter, 10000);
+		}
+		return orgPedInflictDamage(victimPed, damagedBy, weaponType, damage, pedPiece, direction);
+	}
+
+	static void __fastcall VehicleInflictDamage_Predator(void* victimVeh, int, void* damagedBy, int weaponType, float damage, CVector pos)
+	{
+		if (pCurrentShooter != nullptr)
+		{
+			damagedBy = pCurrentShooter;
+			void* const victimDriver = *reinterpret_cast<void* const*>(reinterpret_cast<uintptr_t>(victimVeh) + 0x1A8);
+			if (victimDriver != nullptr && *reinterpret_cast<const uint32_t*>(reinterpret_cast<uintptr_t>(victimDriver) + 0x3D4) == 6)
+			{
+				RegisterEvent(12 /* EVENT_SHOOT_COP */, 1 /* EVENT_ENTITY_PED */, victimDriver, pCurrentShooter, 10000);
+			}
+			else
+			{
+				RegisterEvent(1 /* EVENT_ASSAULT */, 2 /* EVENT_ENTITY_VEHICLE */, victimVeh, pCurrentShooter, 2000);
+			}
+		}
+		orgVehicleInflictDamage(victimVeh, damagedBy, weaponType, damage, pos);
+	}
+}
+
+
 void InjectPostMSSPatches(const ModuleList& moduleList)
 {
 	InjectPostMSSPatches_VC(moduleList);
@@ -4720,6 +4777,25 @@ void Patch_VC_Common()
 
 		InterceptCall(get_effect_for_ice_cream_van, orgGetEffectForIceCreamVan, GetEffectForIceCreamVan_CheckForGuard);
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
+	}
+	TXN_CATCH();
+
+
+	// Contributed by CanerKaraca
+	// Fix Predator cannon not triggering police attention when shooting vehicles/peds
+	try
+	{
+		using namespace PredatorCannonFix;
+
+		auto playerFireCall = get_pattern("8A 83 FC 01 00 00 D0 E8 24 01 75 09 89 D9 E8", 14);
+		auto registerEventCall = get_pattern("68 E8 03 00 00 E8 ? ? ? ? 50 53 6A 02 6A 04 E8 ? ? ? ? 83 C4 14", 16);
+		auto pedDamageCall = get_pattern("8B 4C 24 10 6A 17 6A 00 E8 ? ? ? ? D9 44 24 5C", 8);
+		auto vehDamageCall = get_pattern("8B 4C 24 48 6A 17 6A 00 DD D8 E8 ? ? ? ? 8B 44 24 38", 10);
+
+		ReadCall(registerEventCall, RegisterEvent);
+		InterceptCall(playerFireCall, orgFireFixedMachineGuns, FireFixedMachineGuns_TrackShooter);
+		InterceptCall(pedDamageCall, orgPedInflictDamage, PedInflictDamage_Predator);
+		InterceptCall(vehDamageCall, orgVehicleInflictDamage, VehicleInflictDamage_Predator);
 	}
 	TXN_CATCH();
 }
