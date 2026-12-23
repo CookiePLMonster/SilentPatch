@@ -25,6 +25,7 @@ public:
 	const char*		GetModelName() const { return m_name; }
 
 	static bool		HasGameBindings_Extras();
+	static RwFrame*	GetFrameFromId( RpClump* clump, int id );
 
 	// For SkyGfx interop
 	static void AttachCarPipeToRwObject_Default(RwObject*) { }
