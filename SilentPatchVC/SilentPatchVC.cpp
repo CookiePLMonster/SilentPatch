@@ -2489,6 +2489,18 @@ namespace IceCreamVanEffectFix
 }
 
 
+// ============= Fix color channel overflow in CMBlur::OverlayRender when Trails are enabled =============
+// ============= Contributed by CanerKaraca =============
+namespace BlurOverlayColorOverflowFix
+{
+	static uint32_t __fastcall PackDoubledBlurColor(uint32_t g, uint32_t r, uint32_t b)
+	{
+		const auto clampDouble = [](uint32_t c) { return c >= 128 ? 255u : c * 2; };
+		return 0x1E000000u | (clampDouble(r) << 16) | (clampDouble(g) << 8) | clampDouble(b);
+	}
+}
+
+
 void InjectDelayedPatches_VC_Common(bool bHasDebugMenu, const wchar_t* wcModulePath, const ModuleList& moduleList)
 {
 	using namespace Memory;
@@ -4720,6 +4732,22 @@ void Patch_VC_Common()
 
 		InterceptCall(get_effect_for_ice_cream_van, orgGetEffectForIceCreamVan, GetEffectForIceCreamVan_CheckForGuard);
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
+	}
+	TXN_CATCH();
+
+
+	// Fix color channel overflow in CMBlur::OverlayRender when Trails are enabled (R/G/B * 2 clamped to 255)
+	// Contributed by CanerKaraca
+	try
+	{
+		using namespace BlurOverlayColorOverflowFix;
+
+		auto packColor = pattern("0F B6 D3 0F B6 0C 24 0F B6 44 24 04 01 D2 C1 E2 10 01 C9 81 CA 00 00 00 1E C1 E1 08 01 C0 09 D1 09 C1").get_one();
+		// Keep the first 12 bytes (edx = R, ecx = G, eax = B), then call __fastcall PackDoubledBlurColor(G, R, B)
+		Patch<uint8_t>(packColor.get<void>(0x0C), 0x50); // push eax
+		InjectHook(packColor.get<void>(0x0D), PackDoubledBlurColor, HookType::Call);
+		Patch<uint16_t>(packColor.get<void>(0x12), 0xC189); // mov ecx, eax
+		Nop(packColor.get<void>(0x14), 0x0E);
 	}
 	TXN_CATCH();
 }
