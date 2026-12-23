@@ -4722,6 +4722,16 @@ void Patch_VC_Common()
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
 	}
 	TXN_CATCH();
+
+
+	// Prevent CMenuManager::LoadSettings from unloading and loading the GXT file twice
+	// InitialiseChangedLanguageSettings right after already reloads it
+	try
+	{
+		auto doubleGxtLoad = get_pattern("C6 45 58 01 E8 ? ? ? ? B9 ? ? ? ? E8 ? ? ? ? 89 E9 C6 45 6E 01 E8", 4);
+		Nop(doubleGxtLoad, 15);
+	}
+	TXN_CATCH();
 }
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
