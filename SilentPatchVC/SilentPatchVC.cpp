@@ -2489,6 +2489,49 @@ namespace IceCreamVanEffectFix
 }
 
 
+// ============= Fix CBulletInfo::TestForSniperBullet box intersection math =============
+namespace SniperBulletCollisionFix
+{
+	static bool* bPlayerSniperBullet;
+	static CVector* PlayerSniperBulletStart;
+	static CVector* PlayerSniperBulletEnd;
+
+	static bool TestForSniperBullet(float x1, float x2, float y1, float y2, float z1, float z2)
+	{
+		if (!*bPlayerSniperBullet)
+			return false;
+
+		const auto [minX, maxX] = std::minmax(x1, x2);
+		const auto [minY, maxY] = std::minmax(y1, y2);
+		const auto [minZ, maxZ] = std::minmax(z1, z2);
+
+		const CVector& start = *PlayerSniperBulletStart;
+		const CVector& end = *PlayerSniperBulletEnd;
+
+		float tMin = 0.0f;
+		float tMax = 1.0f;
+
+		auto clipAxis = [&](float s, float e, float bMin, float bMax) -> bool
+		{
+			const float d = e - s;
+			if (d == 0.0f)
+				return s >= bMin && s <= bMax;
+			float t1 = (bMin - s) / d;
+			float t2 = (bMax - s) / d;
+			if (t1 > t2)
+				std::swap(t1, t2);
+			tMin = std::max(tMin, t1);
+			tMax = std::min(tMax, t2);
+			return tMin <= tMax;
+		};
+
+		return clipAxis(start.x, end.x, minX, maxX)
+			&& clipAxis(start.y, end.y, minY, maxY)
+			&& clipAxis(start.z, end.z, minZ, maxZ);
+	}
+}
+
+
 void InjectDelayedPatches_VC_Common(bool bHasDebugMenu, const wchar_t* wcModulePath, const ModuleList& moduleList)
 {
 	using namespace Memory;
@@ -4720,6 +4763,22 @@ void Patch_VC_Common()
 
 		InterceptCall(get_effect_for_ice_cream_van, orgGetEffectForIceCreamVan, GetEffectForIceCreamVan_CheckForGuard);
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
+	}
+	TXN_CATCH();
+
+
+	// Fix CBulletInfo::TestForSniperBullet (037E / 047B / 047C)
+	try
+	{
+		using namespace SniperBulletCollisionFix;
+
+		auto testForSniperBullet = pattern("80 3D ? ? ? ? 00 D9 44 24 08 D9 EE D9 EE D9 EE D9 EE 0F 84").get_one();
+
+		bPlayerSniperBullet = *testForSniperBullet.get<bool*>(2);
+		PlayerSniperBulletStart = *testForSniperBullet.get<CVector*>(0x29 + 2);
+		PlayerSniperBulletEnd = *testForSniperBullet.get<CVector*>(0x2F + 2);
+
+		InjectHook(testForSniperBullet.get<void>(), TestForSniperBullet, HookType::Jump);
 	}
 	TXN_CATCH();
 }
