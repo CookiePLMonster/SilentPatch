@@ -1340,11 +1340,11 @@ namespace KeyboardInputFix
 
 namespace Localization
 {
-	static int8_t forcedUnits = -1; // 0 - metric, 1 - imperial
+	static int8_t forcedUnits = -2; // -2 - disabled, -1 - locale, 0 - metric, 1 - imperial
 
 	bool IsMetric_LocaleBased()
 	{
-		if ( forcedUnits != -1 ) return forcedUnits == 0;
+		if ( forcedUnits >= 0 ) return forcedUnits == 0;
 
 		unsigned int LCData;
 		if ( GetLocaleInfo( LOCALE_USER_DEFAULT, LOCALE_IMEASURE|LOCALE_RETURN_NUMBER, reinterpret_cast<LPTSTR>(&LCData), sizeof(LCData) / sizeof(TCHAR) ) != 0 )
@@ -2507,16 +2507,32 @@ void InjectDelayedPatches_VC_Common(bool bHasDebugMenu, const wchar_t* wcModuleP
 	}
 
 	// Locale based metric/imperial system INI/debug menu
+	if ( const int INIoption = GetPrivateProfileIntW(L"SilentPatch", L"Units", -2, wcModulePath); INIoption != -2 )
 	{
 		using namespace Localization;
 
-		forcedUnits = static_cast<int8_t>(GetPrivateProfileIntW(L"SilentPatch", L"Units", -1, wcModulePath));
+		forcedUnits = static_cast<int8_t>(INIoption);
 		if ( bHasDebugMenu )
 		{
 			static const char * const str[] = { "Default", "Metric", "Imperial" };
 			DebugMenuEntry *e = DebugMenuAddVar( "SilentPatch", "Forced units", &forcedUnits, nullptr, 1, -1, 1, str );
 			DebugMenuEntrySetWrap(e, true);
 		}
+
+		try
+		{
+			void* updateCompareFlag = get_pattern( "89 D9 6A 00 E8 ? ? ? ? 30 C0 83 C4 70 5D 5F 5E 5B C2 04 00", 4 );
+			auto constructStatLine = pattern( "85 C0 74 11 83 E8 01 83 F8 03" ).get_one();
+
+			ReadCall( updateCompareFlag, orgUpdateCompareFlag_IsMetric );
+			InjectHook( updateCompareFlag, UpdateCompareFlag_IsMetric );
+
+			// Stats
+			Nop( constructStatLine.get<void>( -11 ), 1 );
+			InjectHook( constructStatLine.get<void>( -11 + 1 ), PrefsLanguage_IsMetric, HookType::Call );
+			Nop( constructStatLine.get<void>( -2 ), 2 );
+		}
+		TXN_CATCH();
 	}
 
 
@@ -3782,25 +3798,6 @@ void Patch_VC_Common()
 		ReadCall( simButtonCheckers, orgClearSimButtonPressCheckers );
 		InjectHook( simButtonCheckers, ClearSimButtonPressCheckers );
 		InjectHook( updatePads.get<void>( 9 ), jmpDest, HookType::Jump );
-	}
-	TXN_CATCH();
-
-
-	// Locale based metric/imperial system
-	try
-	{
-		using namespace Localization;
-
-		void* updateCompareFlag = get_pattern( "89 D9 6A 00 E8 ? ? ? ? 30 C0 83 C4 70 5D 5F 5E 5B C2 04 00", 4 );
-		auto constructStatLine = pattern( "85 C0 74 11 83 E8 01 83 F8 03" ).get_one();
-
-		ReadCall( updateCompareFlag, orgUpdateCompareFlag_IsMetric );
-		InjectHook( updateCompareFlag, UpdateCompareFlag_IsMetric );
-
-		// Stats
-		Nop( constructStatLine.get<void>( -11 ), 1 );
-		InjectHook( constructStatLine.get<void>( -11 + 1 ), PrefsLanguage_IsMetric, HookType::Call );
-		Nop( constructStatLine.get<void>( -2 ), 2 );
 	}
 	TXN_CATCH();
 
