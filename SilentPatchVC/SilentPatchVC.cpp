@@ -4722,6 +4722,16 @@ void Patch_VC_Common()
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
 	}
 	TXN_CATCH();
+
+
+	// Contributed by CanerKaraca
+	// Allow replacing a weapon automatically when the current weapon in that slot has 0 ammo
+	try
+	{
+		auto replacePromptCheck = get_pattern("83 BC 38 14 04 00 00 00 75 54 8B 6C 24 1C B0 01 83 C5 FC", 0x2B);
+		Nop(replacePromptCheck, 2);
+	}
+	TXN_CATCH();
 }
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
