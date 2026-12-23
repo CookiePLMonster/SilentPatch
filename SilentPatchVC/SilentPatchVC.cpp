@@ -3368,6 +3368,52 @@ void InjectDelayedPatches(const ModuleList& moduleList)
 	Common::Patches::III_VC_DelayedCommon(hasDebugMenu, wcModulePath, moduleList);
 }
 
+// ============= Contributed by CanerKaraca =============
+// ============= Fix CPed::SetEvasiveStep and CPed::SetEvasiveDive rotations and dive direction =============
+namespace EvasiveDiveAndStepFix
+{
+	__declspec(naked) static void SetEvasiveStep_SetRotations()
+	{
+		_asm
+		{
+			fst		dword ptr [esi + 0x378]
+			fstp	dword ptr [esi + 0x374]
+			ret
+		}
+	}
+
+	static float __fastcall CalculateDiveAngle(const void* reason, int, float angleToFace)
+	{
+		static constexpr float PI = static_cast<float>(M_PI);
+		static constexpr float HALFPI = static_cast<float>(M_PI_2);
+
+		float backAngle = angleToFace + PI;
+		if (backAngle > PI)
+			backAngle -= 2.0f * PI;
+
+		const float vx = *reinterpret_cast<const float*>(reinterpret_cast<uintptr_t>(reason) + 0x70);
+		const float vy = *reinterpret_cast<const float*>(reinterpret_cast<uintptr_t>(reason) + 0x74);
+		if (vx == 0.0f && vy == 0.0f)
+			return CGeneral::LimitRadianAngle(backAngle);
+
+		const float vehDirection = CGeneral::GetRadianAngleBetweenPoints(vx, vy, 0.0f, 0.0f);
+		const float dangerZone = CGeneral::LimitRadianAngle(backAngle - vehDirection);
+		return CGeneral::LimitRadianAngle(dangerZone > 0.0f ? vehDirection + HALFPI : vehDirection - HALFPI);
+	}
+
+	static void __fastcall SetHandsUpRotation(CEntity* ped, const CEntity* reason)
+	{
+		if (reason != nullptr)
+		{
+			const CVector& pedPos = ped->GetMatrix().GetTranslate();
+			const CVector& reasonPos = reason->GetMatrix().GetTranslate();
+			*reinterpret_cast<float*>(reinterpret_cast<uintptr_t>(ped) + 0x378) = CGeneral::LimitRadianAngle(
+				CGeneral::GetRadianAngleBetweenPoints(reasonPos.x, reasonPos.y, pedPos.x, pedPos.y));
+		}
+	}
+}
+
+
 void InjectPostMSSPatches(const ModuleList& moduleList)
 {
 	InjectPostMSSPatches_VC(moduleList);
@@ -4720,6 +4766,36 @@ void Patch_VC_Common()
 
 		InterceptCall(get_effect_for_ice_cream_van, orgGetEffectForIceCreamVan, GetEffectForIceCreamVan_CheckForGuard);
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
+	}
+	TXN_CATCH();
+
+
+	// Contributed by CanerKaraca
+	// Fix CPed::SetEvasiveStep and CPed::SetEvasiveDive rotations and dive direction
+	try
+	{
+		using namespace EvasiveDiveAndStepFix;
+
+		auto stepRot = pattern("FF 74 24 18 E8 ? ? ? ? D9 9E 74 03 00 00 8A 86 4C 01 00 00 59").get_one();
+		auto diveAngle = pattern("D9 44 24 10 D8 05 ? ? ? ? D9 5C 24 10 E8 ? ? ? ? 0F B7 C0 83 E0 01 74 0E").get_one();
+		auto handsUpRot = pattern("0F 84 9B 02 00 00 D9 44 24 10 89 E9 D9 9D 74 03 00 00 E8").get_one();
+
+		// SetEvasiveStep: set m_fRotationDest alongside m_fRotationCur
+		InjectHook(stepRot.get<void>(9), SetEvasiveStep_SetRotations, HookType::Call);
+		Nop(stepRot.get<void>(14), 1);
+
+		// SetEvasiveDive: calculate dive angle away from vehicle trajectory instead of random +/- 90 deg
+		// push dword ptr [esp+10h] \ mov ecx, esi \ call CalculateDiveAngle \ fstp dword ptr [esp+10h] \ nop...
+		Patch(diveAngle.get<void>(), { 0xFF, 0x74, 0x24, 0x10, 0x89, 0xF1 });
+		InjectHook(diveAngle.get<void>(6), CalculateDiveAngle, HookType::Call);
+		Patch(diveAngle.get<void>(11), { 0xD9, 0x5C, 0x24, 0x10 });
+		Nop(diveAngle.get<void>(15), 0x29 - 15);
+
+		// SetEvasiveDive (hands-up): rotate m_fRotationDest towards the danger instead of snapping m_fRotationCur
+		// mov ecx, ebp \ mov edx, esi \ call SetHandsUpRotation \ mov ecx, ebp \ nop
+		Patch(handsUpRot.get<void>(6), { 0x89, 0xE9, 0x89, 0xF2 });
+		InjectHook(handsUpRot.get<void>(10), SetHandsUpRotation, HookType::Call);
+		Patch(handsUpRot.get<void>(15), { 0x89, 0xE9, 0x90 });
 	}
 	TXN_CATCH();
 }
