@@ -863,6 +863,28 @@ namespace SlidingTextsScalingFixes
 }
 
 
+// ============= Fix CMoneyMessage max scale clamp not scaling to resolution =============
+namespace MoneyMessageScalingFix
+{
+	static bool HasGameBindings()
+	{
+		return UIScales::HasGameBindings();
+	}
+
+	static const float* orgMaxScale;
+	static float MaxScaleX_Recalculated;
+	static float MaxScaleY_Recalculated;
+
+	static void (*orgSetPropOn)();
+	static void SetPropOn_RecalculateMaxScale()
+	{
+		MaxScaleX_Recalculated = *orgMaxScale * UIScales::Stuff2d::Width();
+		MaxScaleY_Recalculated = *orgMaxScale * UIScales::Stuff2d::Height();
+		orgSetPropOn();
+	}
+}
+
+
 // ============= Fix CDarkel sliding text =============
 namespace DarkelTextPlacement
 {
@@ -3112,6 +3134,25 @@ void InjectDelayedPatches_VC_Common(bool bHasDebugMenu, const wchar_t* wcModuleP
 		};
 
 		HookEach_PrintString(darkel_print_string, InterceptCall);
+	}
+	TXN_CATCH();
+
+
+	// Fix CMoneyMessage max scale clamp not scaling to resolution
+	if (MoneyMessageScalingFix::HasGameBindings()) try
+	{
+		using namespace MoneyMessageScalingFix;
+
+		auto clampBlock = pattern("E8 ? ? ? ? E8 ? ? ? ? D9 EE D9 EE D9 44 24 30 D8 0D ? ? ? ? DD DA D9 05 ? ? ? ? D8 DA").get_one();
+
+		orgMaxScale = *clampBlock.get<float*>(0x1A + 2);
+
+		Patch<const void*>(clampBlock.get<void>(0x1A + 2), &MaxScaleY_Recalculated);
+		Patch<const void*>(clampBlock.get<void>(0x2C + 2), &MaxScaleY_Recalculated);
+		Patch<const void*>(clampBlock.get<void>(0x44 + 2), &MaxScaleX_Recalculated);
+		Patch<const void*>(clampBlock.get<void>(0x56 + 2), &MaxScaleX_Recalculated);
+
+		InterceptCall(clampBlock.get<void>(), orgSetPropOn, SetPropOn_RecalculateMaxScale);
 	}
 	TXN_CATCH();
 
