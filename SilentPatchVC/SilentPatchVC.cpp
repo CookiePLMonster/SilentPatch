@@ -4722,6 +4722,16 @@ void Patch_VC_Common()
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
 	}
 	TXN_CATCH();
+
+
+	// Fix PCJ-600 and Sanchez engine revving sound pitch checking wrong sound bank IDs (15/16 instead of 22/23 as on PS2)
+	try
+	{
+		auto bikeRevPitch = pattern("80 7C 24 ? 0F C7 44 24 ? 00 00 00 00 74 ? 80 7C 24 ? 10 75 ? D9 05").get_one();
+		Patch<uint8_t>(bikeRevPitch.get<void>(4), 0x16);
+		Patch<uint8_t>(bikeRevPitch.get<void>(19), 0x17);
+	}
+	TXN_CATCH();
 }
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
