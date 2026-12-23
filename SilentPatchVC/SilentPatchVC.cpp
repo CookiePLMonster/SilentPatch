@@ -2489,6 +2489,112 @@ namespace IceCreamVanEffectFix
 }
 
 
+// ============= Backport 1.1 fix: check entity type before Good Citizen bonus ped checks =============
+// ============= Contributed by CanerKaraca =============
+namespace GoodCitizenPedCheckFix
+{
+	static bool (*orgIsCriminalPed)(const CEntity*);
+	static bool IsCriminalPed_CheckType(const CEntity* entity)
+	{
+		if (entity == nullptr || entity->m_nType != 3)
+			return false;
+		return orgIsCriminalPed(entity);
+	}
+}
+
+
+// ============= Backport 1.1 fix: check index buffer format before caching into the INDEX16 pool =============
+// ============= Contributed by CanerKaraca =============
+namespace D3D8IndexBufferFormatCheckFix
+{
+	struct D3DINDEXBUFFER_DESC
+	{
+		uint32_t Format;
+		uint32_t Type;
+		uint32_t Usage;
+		uint32_t Pool;
+		uint32_t Size;
+	};
+
+	static const bool* bIndexBufferCacheEnabled;
+	static void (*orgDestroyIndexBuffer)(void*);
+	static void DestroyIndexBuffer_CheckFormat(void* indexBuffer)
+	{
+		if (*bIndexBufferCacheEnabled)
+		{
+			auto vtable = *reinterpret_cast<void***>(indexBuffer);
+			using GetDescFn = HRESULT(STDMETHODCALLTYPE*)(void*, D3DINDEXBUFFER_DESC*);
+			D3DINDEXBUFFER_DESC desc{};
+			if (SUCCEEDED(reinterpret_cast<GetDescFn>(vtable[13])(indexBuffer, &desc)) && desc.Format != 101 /* D3DFMT_INDEX16 */)
+			{
+				using ReleaseFn = ULONG(STDMETHODCALLTYPE*)(void*);
+				reinterpret_cast<ReleaseFn>(vtable[2])(indexBuffer);
+				return;
+			}
+		}
+		orgDestroyIndexBuffer(indexBuffer);
+	}
+}
+
+
+// ============= Backport JP fix: prevent shortcut taxi NPC driver from being forced to exit =============
+// ============= Contributed by CanerKaraca =============
+namespace ShortCutTaxiDriverFix
+{
+	static void* const* pShortCutTaxi;
+	static bool (__thiscall* IsPlayer)(void*);
+	static void* pEarlyReturn;
+	static void* pContinue;
+
+	static bool __fastcall ShouldPreventExit(void* ped, void* veh)
+	{
+		if (veh == *pShortCutTaxi)
+		{
+			void* driver = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(veh) + 0x1A8);
+			if (ped == driver && !IsPlayer(ped))
+			{
+				*reinterpret_cast<uint32_t*>(reinterpret_cast<uintptr_t>(ped) + 0x164) = 0; // OBJECTIVE_NONE
+				return true;
+			}
+		}
+		return false;
+	}
+
+	__declspec(naked) static void SetExitCar_CheckShortCutTaxi()
+	{
+		_asm
+		{
+			mov ecx, ebx
+			mov edx, esi
+			call ShouldPreventExit
+			test al, al
+			jnz early_return
+			cmp byte ptr [esp + 1Ch], 0
+			jmp [pContinue]
+		early_return:
+			jmp [pEarlyReturn]
+		}
+	}
+}
+
+
+// ============= Backport JP fix: reset video/lift camera overlays when replay playback ends =============
+// ============= Contributed by CanerKaraca =============
+namespace ReplayFinishSpecialFXFix
+{
+	static bool* bVideoCam;
+	static bool* bLiftCam;
+
+	static void (__thiscall* orgSetFadeVolume)(void*, uint8_t);
+	static void __fastcall SetFadeVolume_ResetSpecialFXCams(void* obj, void*, uint8_t volume)
+	{
+		orgSetFadeVolume(obj, volume);
+		*bVideoCam = false;
+		*bLiftCam = false;
+	}
+}
+
+
 void InjectDelayedPatches_VC_Common(bool bHasDebugMenu, const wchar_t* wcModulePath, const ModuleList& moduleList)
 {
 	using namespace Memory;
@@ -4720,6 +4826,80 @@ void Patch_VC_Common()
 
 		InterceptCall(get_effect_for_ice_cream_van, orgGetEffectForIceCreamVan, GetEffectForIceCreamVan_CheckForGuard);
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
+	}
+	TXN_CATCH();
+
+
+	// Backport 1.1 fix: check entity type before Good Citizen bonus ped checks (1.0 only; skips 1.1/Steam/JP)
+	// Contributed by CanerKaraca
+	try
+	{
+		using namespace GoodCitizenPedCheckFix;
+
+		auto isCriminalCall = get_pattern("83 FD 02 75 ? 8B 74 24 30 56 E8 ? ? ? ? 84 C0 59 74", 10);
+		InterceptCall(isCriminalCall, orgIsCriminalPed, IsCriminalPed_CheckType);
+	}
+	TXN_CATCH();
+
+
+	// Backport 1.1 fix: check index buffer format before caching into the INDEX16 pool (1.0 only; skips 1.1/Steam/JP)
+	// Contributed by CanerKaraca
+	try
+	{
+		using namespace D3D8IndexBufferFormatCheckFix;
+
+		auto cacheFunc = pattern("80 3D ? ? ? ? 00 8B 5C 24 24 0F 84 ? ? ? ? 8D 44 24 04 8B 2B 50 53 FF 55 34 8B 6C 24 14").get_one();
+		auto destroyCall = get_pattern("8B 45 1C 85 C0 74 0E 50 E8 ? ? ? ? C7 45 1C 00 00 00 00 59", 8);
+
+		bIndexBufferCacheEnabled = *cacheFunc.get<const bool*>(2);
+		InterceptCall(destroyCall, orgDestroyIndexBuffer, DestroyIndexBuffer_CheckFormat);
+	}
+	TXN_CATCH();
+
+
+	// Backport JP fix: C_PcSave::SaveSlot returns 0 (success) when opening the save file fails (1.0/1.1/Steam only; skips JP)
+	// Contributed by CanerKaraca
+	try
+	{
+		auto retVal = get_pattern("75 11 30 C0 C7 05 ? ? ? ? 01 00 00 00 5D 5B C2 04 00", 2);
+		Patch<uint16_t>(retVal, 0x01B0); // mov al, 1
+	}
+	TXN_CATCH();
+
+
+	// Backport JP fix: prevent shortcut taxi NPC driver from being forced to exit in CPed::SetExitCar (1.0/1.1/Steam only; skips JP)
+	// Contributed by CanerKaraca
+	try
+	{
+		using namespace ShortCutTaxiDriverFix;
+
+		auto exitSite = pattern("24 01 75 0A 83 C4 40 5D 5F 5E 5B C2 08 00 80 7C 24 1C 00").get_one();
+		auto isPlayerCall = get_pattern("89 D9 E8 ? ? ? ? 84 C0 74 1D 83 BE 9C 02 00 00 05", 2);
+		auto shortCutTaxiRef = get_pattern("8D 34 9D ? ? ? ? A5 A5 A5 83 3D ? ? ? ? 00 74 46", 12);
+
+		ReadCall(isPlayerCall, IsPlayer);
+		pShortCutTaxi = *reinterpret_cast<void* const**>(shortCutTaxiRef);
+		pEarlyReturn = exitSite.get<void>(4);
+		pContinue = exitSite.get<void>(0x13);
+
+		InjectHook(exitSite.get<void>(0x0E), SetExitCar_CheckShortCutTaxi, HookType::Jump);
+	}
+	TXN_CATCH();
+
+
+	// Backport JP fix: reset CSpecialFX::bVideoCam and bLiftCam when replay playback finishes (1.0/1.1/Steam only; skips JP)
+	// Contributed by CanerKaraca
+	try
+	{
+		using namespace ReplayFinishSpecialFXFix;
+
+		auto finishCall = get_pattern("B9 ? ? ? ? 6A 7F E8 ? ? ? ? B9 ? ? ? ? 6A 7F E8 ? ? ? ? 83 C4 18 5D 5F 5E C3", 0x13);
+		auto camFlags = pattern("6A 00 C6 05 ? ? ? ? 00 C6 05 ? ? ? ? 00 E8 ? ? ? ? 31 DB 59").get_one();
+
+		bVideoCam = *camFlags.get<bool*>(4);
+		bLiftCam = *camFlags.get<bool*>(11);
+
+		InterceptCall(finishCall, orgSetFadeVolume, SetFadeVolume_ResetSpecialFXCams);
 	}
 	TXN_CATCH();
 }
