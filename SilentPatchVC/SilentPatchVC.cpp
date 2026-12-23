@@ -4722,6 +4722,25 @@ void Patch_VC_Common()
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
 	}
 	TXN_CATCH();
+
+
+	// Fix off-road vehicle skid sound (SFX 26) playing at 2x frequency on PC (3000*slip + 5000 to match PS2)
+	// Contributed by CanerKaraca
+	try
+	{
+		static constexpr float fOffroadSkidFreqScale = 3000.0f;
+		static constexpr float fOffroadSkidFreqBase = 5000.0f;
+
+		auto skidFunc1 = pattern("C7 45 1C 1A 00 00 00 D9 05 ? ? ? ? D8 4C 24 18 D8 05 ? ? ? ?").get_one();
+		auto skidFunc2 = pattern("C7 41 1C 1A 00 00 00 D9 05 ? ? ? ? D8 C9 D9 7C 24 04 8B 44 24 04 80 4C 24 05 0C D9 6C 24 04 89 44 24 04 DF 7C 24 08 D9 6C 24 04 8B 44 24 08 05 10 27 00 00").get_one();
+
+		Patch<const void*>(skidFunc1.get<void>(9), &fOffroadSkidFreqScale);
+		Patch<const void*>(skidFunc1.get<void>(19), &fOffroadSkidFreqBase);
+
+		Patch<const void*>(skidFunc2.get<void>(9), &fOffroadSkidFreqScale);
+		Patch<uint32_t>(skidFunc2.get<void>(0x31), 5000);
+	}
+	TXN_CATCH();
 }
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
