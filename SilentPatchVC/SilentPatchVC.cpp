@@ -3368,6 +3368,37 @@ void InjectDelayedPatches(const ModuleList& moduleList)
 	Common::Patches::III_VC_DelayedCommon(hasDebugMenu, wcModulePath, moduleList);
 }
 
+// ============= Contributed by CanerKaraca =============
+// ============= Fix wrongly positioned glass panes if the glass is not axis-aligned =============
+namespace GlassPanesRotationFix
+{
+	// We want the coordinates to stay in model space until later, so replace object->GetMatrix() * vec with a no-op
+	static const CMatrix* pObjectMatrix = nullptr;
+	static CVector* noopMatrixVectorMult(CVector* out, const CMatrix* left, const CVector* right)
+	{
+		pObjectMatrix = left;
+		*out = *right;
+		return out;
+	}
+
+	static void (*orgGeneratePanesForWindow)(void* type, CVector pos, CVector up, CVector right, void* speedX, void* speedY, void* speedZ,
+		void* pointX, void* pointY, void* pointZ, void* moveSpeed, void* cracked, void* explosion, void* stepmul, void* carGlass);
+	static void GeneratePanesForWindow_FixCoordinates(void* type, CVector pos, CVector up, CVector right, void* speedX, void* speedY, void* speedZ,
+		void* pointX, void* pointY, void* pointZ, void* moveSpeed, void* cracked, void* explosion, void* stepmul, void* carGlass)
+	{
+		// Recover the bounding box from the input coordinates
+		const CVector& min = pos;
+		const CVector max(right.x + min.x, right.y + min.y, min.z); // min.z used deliberately
+
+		const CVector pa = *pObjectMatrix * min;
+		const CVector pb = *pObjectMatrix * max;
+
+		orgGeneratePanesForWindow(type, pa, pObjectMatrix->GetUp() * up.z, pb - pa, speedX, speedY, speedZ,
+			pointX, pointY, pointZ, moveSpeed, cracked, explosion, stepmul, carGlass);
+	}
+}
+
+
 void InjectPostMSSPatches(const ModuleList& moduleList)
 {
 	InjectPostMSSPatches_VC(moduleList);
@@ -4720,6 +4751,31 @@ void Patch_VC_Common()
 
 		InterceptCall(get_effect_for_ice_cream_van, orgGetEffectForIceCreamVan, GetEffectForIceCreamVan_CheckForGuard);
 		InjectHook(choose_new_effect, ChooseEffect_ReturnGuard);
+	}
+	TXN_CATCH();
+
+
+	// Contributed by CanerKaraca
+	// Fix wrongly positioned glass panes if the glass is not axis-aligned
+	try
+	{
+		using namespace GlassPanesRotationFix;
+
+		auto bulletMult1 = get_pattern("8D 73 04 56 50 E8 ? ? ? ? 8D B4 24 A0 00 00 00 8D BC 24 88 00 00 00 A5 83 C4 0C A5 A5", 5);
+		auto bulletMult2 = get_pattern("8D 7B 04 8D 84 24 AC 00 00 00 55 57 50 E8 ? ? ? ? 8D B4 24 B8 00 00 00 8D BC 24 94 00 00 00", 13);
+		auto bulletGenCall = get_pattern("FF B4 24 C8 00 00 00 6A 01 E8 ? ? ? ? 8A 83 6D 01 00 00 83 C4 54", 9);
+
+		auto colMult1 = get_pattern("DE D9 DE D9 DE D9 56 52 50 E8 ? ? ? ? 8D 74 24 6C 8D 7C 24 54 A5 83 C4 0C A5 A5", 9);
+		auto colMult2 = get_pattern("57 8B 4C 24 40 56 50 89 8C 24 94 00 00 00 E8 ? ? ? ? 8D B4 24 84 00 00 00 8D 7C 24 60", 14);
+		auto colGenCall = get_pattern("6A 01 E8 ? ? ? ? 83 C4 54 8A 45 00 24 DF 0C 20 88 45 00", 2);
+
+		InjectHook(bulletMult1, noopMatrixVectorMult, HookType::Call);
+		InjectHook(bulletMult2, noopMatrixVectorMult, HookType::Call);
+		InterceptCall(bulletGenCall, orgGeneratePanesForWindow, GeneratePanesForWindow_FixCoordinates);
+
+		InjectHook(colMult1, noopMatrixVectorMult, HookType::Call);
+		InjectHook(colMult2, noopMatrixVectorMult, HookType::Call);
+		InterceptCall(colGenCall, orgGeneratePanesForWindow, GeneratePanesForWindow_FixCoordinates);
 	}
 	TXN_CATCH();
 }
